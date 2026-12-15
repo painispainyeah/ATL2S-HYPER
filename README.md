@@ -16,7 +16,7 @@ ATL2S has separate editions for different hardware targets:
 | Edition | Target | CPU architecture | Boot environment |
 | --- | --- | --- | --- |
 | [SQUARE](https://github.com/painispainyeah/ATL2S-SQUARE) | Classic / legacy PCs | 32-bit i386 | Legacy BIOS |
-| **HYPER** | Modern PCs | 64-bit x86-64 | UEFI |
+| [HYPER](https://github.com/painispainyeah/ATL2S-HYPER) | Modern PCs | 64-bit x86-64 | UEFI |
 
 The editions share the ATL2S design and format family, including the A2BP boot handoff and A2FS filesystem format. Their bootloaders and architecture-specific kernel code are separate.
 
