@@ -1,4 +1,4 @@
-# ATL2S Boot Protocol (A2BP) 1.0 draft
+# ATL2S Boot Protocol (A2BP) 1.0
 
 Both edition folders carry the same packed `A2BootInfo` layout (72 bytes).
 
