@@ -82,6 +82,8 @@ This is an initial executable package design, not a finished general-purpose app
 The A2EX notes are in [`documentation/A2EX-1.0.md`](documentation/A2EX-1.0.md).
 
 ## ATL2S formats
+For subsystem-level implementation notes and format specifications, see the [HYPER documentation index](documentation/README.md).
+
 
 ### A2BP – ATL2S Boot Protocol
 
