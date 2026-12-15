@@ -1,232 +1,196 @@
 # ATL2S HYPER
 
-**A standalone x86-64 operating system built from the ground up.**
+**The 64-bit, UEFI-based PC edition of the ATL2S operating-system family.**
 
-ATL2S HYPER is the modern PC edition of the ATL2S operating system family. It is designed around a native 64-bit architecture, a custom kernel, independent system components, and the ATL2S ecosystem of executable and filesystem formats.
+ATL2S HYPER is a freestanding x86-64 operating system built around its own kernel, bootloader, storage stack, command shell, and ATL2S system formats. It is the modern-PC counterpart to [ATL2S SQUARE](https://github.com/painispainyeah/ATL2S-SQUARE), which targets 32-bit i386 systems and legacy BIOS boot.
 
-HYPER is built for modern x86-64 computers and boots through UEFI. It is developed as a bare-metal operating system rather than a Linux distribution or application.
+HYPER is not a Linux distribution or an application. It boots directly through UEFI and runs its own kernel.
 
-> **Development status:** Experimental / 0.2.0-dev  
-> This project is actively under development. Not all planned subsystems are complete or ready for everyday use.
+> **Development status:** 0.2.0-dev  
+> Experimental. Core boot, architecture, shell, storage, and userspace components are under active development. This is not a production-ready operating system.
 
----
+## The ATL2S family
 
-## Overview
+ATL2S has separate editions for different hardware targets:
 
-ATL2S HYPER is built around several independent components:
+| Edition | Target | CPU architecture | Boot environment |
+| --- | --- | --- | --- |
+| [SQUARE](https://github.com/painispainyeah/ATL2S-SQUARE) | Classic / legacy PCs | 32-bit i386 | Legacy BIOS |
+| **HYPER** | Modern PCs | 64-bit x86-64 | UEFI |
 
-- **HYPER Kernel** – The core of the operating system.
-- **UEFI Bootloader** – Loads the kernel and transfers control to it.
-- **A2BP** – The ATL2S boot information and handoff protocol.
-- **A2FS** – The native ATL2S filesystem.
-- **A2EX** – The planned ATL2S executable format.
-- **ATL2S Shell** – The command-line interface.
-- **x86-64 Architecture Layer** – Handles processor initialization, interrupts, privilege levels, and system calls.
+The editions share the ATL2S design and format family, including the A2BP boot handoff and A2FS filesystem format. Their bootloaders and architecture-specific kernel code are separate.
 
-The long-term goal is to create an independent operating system with its own filesystem, executable ecosystem, drivers, and userspace environment.
+## Current implementation
 
-## Current Features
+### Boot and kernel
 
-### Bootloader
+- Native x86-64 UEFI application bootloader: `BOOTX64.EFI`.
+- Loads `HYPER.KRN` and passes boot information to the kernel.
+- UEFI Graphics Output Protocol framebuffer handoff.
+- UEFI memory-map handoff through A2BP.
+- Freestanding C++ kernel with x86-64 assembly entry and support code.
+- Global Descriptor Table (GDT), Task State Segment (TSS), and Interrupt Descriptor Table (IDT).
+- Ring 3 userspace execution infrastructure and a syscall gate at interrupt vector `0x80`.
 
-- Native x86-64 UEFI boot support.
-- EFI application (`BOOTX64.EFI`).
-- Kernel loading and handoff.
-- UEFI Graphics Output Protocol integration.
-- Memory map handoff.
-- Custom A2BP boot information structure.
+### Hardware and storage
 
-### Kernel
-
-- Freestanding C++ kernel.
-- x86-64 architecture initialization.
-- Global Descriptor Table (GDT).
-- Interrupt Descriptor Table (IDT).
-- Task State Segment (TSS).
-- Interrupt and exception handling infrastructure.
-- Ring 3 userspace execution infrastructure.
-- System call interface.
-
-### Hardware
-
+- Framebuffer console.
 - PS/2 keyboard input.
-- ATA PIO storage interface.
-- Basic console and framebuffer output.
-- QEMU virtual machine support.
+- ATA PIO block-device support.
+- A2FS storage driver and mount interface.
+- QEMU/OVMF virtual-machine boot support.
 
-### Command Shell
+Hardware support is deliberately limited at this stage. The presence of a driver or interface does not imply broad physical-hardware compatibility.
 
-The current shell exposes commands for system interaction and filesystem operations. Filesystem commands depend on successful filesystem initialization and mounting; several storage and filesystem features are still under development.
+### Shell
 
-| Command | Description |
+The interactive shell currently includes:
+
+| Command | Purpose |
 | --- | --- |
-| `help` | Display available commands |
-| `about` | Display system information |
-| `version` | Display version information |
-| `clear` | Clear the screen |
+| `help` | List available commands |
+| `about` | Show edition information |
+| `version` | Show version information |
+| `clear` | Clear the console |
 | `echo TEXT` | Print text |
-| `ls PATH` | List directory contents |
-| `pwd` | Display current directory |
+| `pwd` | Show the current directory |
+| `ls [PATH]` | List directory contents |
 | `cd PATH` | Change directory |
 | `mkdir PATH` | Create a directory |
 | `rmdir PATH` | Remove a directory |
-| `rmfil PATH` | Delete a file |
+| `rmfil PATH` | Remove a file |
 | `read PATH` | Read a file |
 | `write PATH TEXT` | Create or overwrite a file |
 | `cpy SOURCE DESTINATION` | Copy a file |
-| `a2fs` | Display filesystem status |
-| `a2fs mount` | Request an A2FS mount |
-| `a2fs unmount` | Request an A2FS unmount |
-| `./PROGRAM.a2ex` | Attempt to launch an A2EX program (experimental) |
+| `a2fs` | Show A2FS status |
+| `a2fs mount` | Mount A2FS from the available ATA block device |
+| `a2fs unmount` | Unmount A2FS |
+| `./PROGRAM.a2ex` | Load and run an A2EX program |
 | `halt` | Halt the system |
-| `reboot` | Request a system reboot |
+| `reboot` | Request a reboot |
 
----
+Filesystem commands require a usable A2FS volume to be mounted. The reboot command is currently a placeholder: hardware reboot is not implemented in HYPER yet.
 
-## ATL2S Formats
+### Userspace and A2EX
+
+HYPER has an initial Ring 3 execution path and an A2EX program loader.
+
+The current A2EX package is a **64-byte custom header followed by an ELF64 executable payload**. The loader validates the package header and CRC32C checksums, then loads a supported static ELF64 executable into the user address space. Dynamic linking and external interpreters are rejected.
+
+This is an initial executable package design, not a finished general-purpose application ABI. The userspace memory layout and loader limits are still small and subject to change.
+
+The A2EX notes are in [`documentation/A2EX-1.0.md`](documentation/A2EX-1.0.md).
+
+## ATL2S formats
 
 ### A2BP – ATL2S Boot Protocol
 
-A2BP defines the information exchanged between an ATL2S bootloader and its kernel.
+A2BP defines the handoff structure shared by the ATL2S bootloaders and kernels. Version 1 uses a packed 72-byte `A2BootInfo` structure containing platform and boot-mode identifiers, memory-map information, and framebuffer information.
 
-Version 1 uses a shared 72-byte `A2BootInfo` structure.
-
-It provides information such as:
-
-- Platform identification.
-- Boot mode.
-- Physical memory map.
-- Framebuffer address and dimensions.
-- Framebuffer format.
-
-The protocol is designed to provide a consistent boot interface across ATL2S editions.
+HYPER supplies UEFI memory-map and GOP framebuffer information. SQUARE currently supplies VGA text framebuffer information and no memory map.
 
 Specification: [`documentation/A2BP-BOOT-PROTOCOL.md`](documentation/A2BP-BOOT-PROTOCOL.md)
 
 ### A2FS – ATL2S File System
 
-A2FS is the native filesystem format designed for the ATL2S family.
+A2FS is the native filesystem format shared by the ATL2S editions. The current 1.0 draft specifies:
 
-Its current format design includes:
+- 4096-byte blocks and 64-bit physical block addresses.
+- Inode-based file and directory structures.
+- Two inline extents per inode, with an external extent-tree design for additional extents.
+- UTF-8, case-preserving names up to 255 bytes.
+- CRC32C superblock checksums and a backup superblock.
+- No journaling in version 1.0; journaling remains a possible later feature.
 
-- 4096-byte blocks.
-- 64-bit physical block addresses.
-- Inode-based file management.
-- Hybrid extent allocation.
-- UTF-8 filenames.
-- CRC32C metadata protection.
-- Primary and backup superblocks.
-- Native directory structures.
+The repositories contain an A2FS formatter, inspection utility, on-disk implementation, and an in-progress kernel driver. The format and driver are still prototypes. FAT32 is a separate planned filesystem driver; it is not the A2FS on-disk format and is not currently implemented.
 
-A2FS 1.0 is currently a development draft. Journaling is not included in the initial format, although it remains a possible future feature.
+Specification: [`documentation/A2FS-1.0.md`](documentation/A2FS-1.0.md)
 
-FAT32 interoperability is planned through a separate filesystem driver and import/export functionality. A FAT32 kernel driver and the A2FS kernel block-device mount implementation are not yet complete.
+## Repository layout
 
-Specification: [`formats/A2FS/A2FS-1.0-DRAFT.md`](formats/A2FS/A2FS-1.0-DRAFT.md)
-
-### A2EX – ATL2S Executable Format
-
-A2EX is the planned native executable format for ATL2S.
-
-It is reserved for a future development milestone and is not yet implemented as a complete executable format or userspace program-loading pipeline. The current bootloader loads the kernel as an ELF64 image; that does not mean A2EX itself is ELF64-based or implemented.
-
----
-
-## Repository Structure
+The source tree is organized by subsystem:
 
 ```text
 ATL2S-HYPER/
-│
 ├── bootloader/
 │   ├── bootx64.cpp
 │   └── handoff.S
-│
 ├── documentation/
-│   └── A2BP-BOOT-PROTOCOL.md
-│
+│   ├── A2BP-BOOT-PROTOCOL.md
+│   ├── A2EX-1.0.md
+│   └── A2FS-1.0.md
 ├── drivers/
 │   └── keyboard.cpp
-│
 ├── formats/
-│   ├── A2EX/
 │   └── A2FS/
 │       ├── core/
-│       ├── include/
-│       ├── tools/
-│       └── A2FS-1.0-DRAFT.md
-│
+│       ├── include/a2fs/
+│       └── tools/
 ├── kernel/
-│   ├── arch/
-│   │   └── x86_64/
+│   ├── arch/x86_64/
 │   ├── core/
-│   ├── drivers/
-│   │   └── storage/
-│   ├── include/
+│   ├── drivers/storage/
+│   ├── include/atl2s/
 │   ├── entry.cpp
 │   └── kernel_linker.ld
-│
 ├── system/
 │   └── shell/
-│
 ├── Makefile
 ├── buildhyper.sh
 └── runhyper.sh
 ```
 
----
+- `bootloader/`: UEFI loader and boot handoff assembly.
+- `documentation/`: A2BP, A2FS, and A2EX specifications.
+- `drivers/`: shared or top-level device drivers such as keyboard input.
+- `formats/A2FS/`: filesystem on-disk code, headers, and host utilities.
+- `kernel/arch/x86_64/`: CPU tables, interrupt handling, Ring 3, and syscalls.
+- `kernel/drivers/storage/`: block-device, ATA PIO, and A2FS kernel code.
+- `kernel/core/`: kernel entry logic and console.
+- `system/shell/`: command interpreter, file-copy support, and program loading.
 
-## Building
+Build outputs are generated under `build/` and `formats/A2FS/build/`.
 
-ATL2S HYPER is currently developed and built in a Linux environment.
+## Build and run
+
+The supported scripts and Makefile target a Linux build environment.
 
 ### Requirements
 
-- GNU Make
-- GNU C++ compiler
-- x86-64 cross-target GNU toolchain
-- GNU Binutils
-- GNU-EFI development libraries
-- Parted
-- DOS filesystem utilities
-- Mtools
-- QEMU
-- OVMF UEFI firmware
+- GNU Make.
+- x86-64 GNU C++ compiler, linker, and objcopy tools.
+- GNU-EFI development headers and libraries.
+- NASM-compatible assembler for the assembly sources.
+- `parted`, `dosfstools`, and `mtools` for image creation.
+- QEMU x86-64 and OVMF firmware for emulation.
 
-On Ubuntu or Debian-based distributions, install the required packages:
+On Debian or Ubuntu, the main packages can be installed with:
 
 ```bash
 sudo apt update
+sudo apt install build-essential g++-x86-64-linux-gnu \
+  binutils-x86-64-linux-gnu gnu-efi nasm parted dosfstools \
+  mtools qemu-system-x86 ovmf
+```
 
-sudo apt install \
-    build-essential \
-    g++-x86-64-linux-gnu \
-    binutils-x86-64-linux-gnu \
-    gnu-efi \
-    mtools \
-    dosfstools \
-    parted \
-    qemu-system-x86 \
-    ovmf
+The exact OVMF firmware file paths are distribution-dependent. The launcher currently expects:
+
+```text
+/usr/share/OVMF/OVMF_CODE_4M.fd
+/usr/share/OVMF/OVMF_VARS_4M.fd
 ```
 
 ### Compile
 
-Clone the repository:
-
 ```bash
 git clone https://github.com/painispainyeah/ATL2S-HYPER.git
-
 cd ATL2S-HYPER
-```
 
-Build the operating system:
-
-```bash
 make clean
 make -j"$(nproc)"
 ```
 
-The build produces:
+The main build outputs are:
 
 ```text
 build/
@@ -234,67 +198,42 @@ build/
 └── HYPER.KRN
 ```
 
-The A2FS host utilities are also built through the Makefile.
+The default `all` target also builds the A2FS host utilities.
 
 ### Run in QEMU
 
-The repository includes a launcher that prepares a virtual EFI system partition and starts QEMU with OVMF.
+Use the repository launcher:
 
 ```bash
 ./runhyper.sh
 ```
 
-The launcher also attaches an A2FS disk image when one is available.
+It builds HYPER, prepares a FAT EFI system image, copies the bootloader and kernel into it, and starts QEMU with OVMF. If `build/A2FS.img` exists, the launcher also attaches it as a data disk.
 
-**Note:** QEMU and OVMF must be installed and their firmware files must be available at the paths expected by the launcher.
+To create a 64 MiB A2FS test image before launching:
 
----
+```bash
+formats/A2FS/build/a2fs-mkfs build/A2FS.img 64
+./runhyper.sh
+```
 
-## Development Philosophy
+## Development roadmap
 
-ATL2S is intended to be an independent operating system ecosystem.
+Work in progress and planned areas include:
 
-Rather than relying permanently on existing operating system infrastructure, the project aims to develop its own:
+- Completing and hardening the A2FS implementation.
+- Adding FAT32 support as a separate filesystem driver.
+- Expanding the A2EX toolchain and userspace ABI.
+- Increasing executable and userspace memory limits.
+- Improving memory management and process isolation.
+- Expanding hardware-driver coverage.
+- Developing native ATL2S utilities and applications.
+- Testing on physical UEFI hardware in addition to QEMU.
 
-- Kernel and architecture interfaces.
-- Filesystem and storage infrastructure.
-- Executable format and program loader.
-- System utilities.
-- Application environment.
-- Shared interfaces between different ATL2S editions.
+## Related project
 
-HYPER is the x86-64 implementation of that vision.
-
----
-
-## Roadmap
-
-Planned development areas include:
-
-- [ ] Complete A2FS kernel integration.
-- [ ] FAT32 filesystem driver.
-- [ ] Complete A2EX executable toolchain.
-- [ ] Expand userspace and system-call functionality.
-- [ ] Improve memory management.
-- [ ] Expand hardware and storage driver support.
-- [ ] Develop native ATL2S system utilities.
-- [ ] Expand the application ecosystem.
-- [ ] Improve hardware compatibility beyond QEMU.
-
-The roadmap is subject to change as development progresses.
+[**ATL2S SQUARE**](https://github.com/painispainyeah/ATL2S-SQUARE) is the 32-bit i386 / legacy BIOS edition of the ATL2S family.
 
 ---
 
-## Project
-
-**Project:** ATL2S HYPER  
-**Architecture:** x86-64  
-**Boot mode:** UEFI  
-**Kernel language:** C++ / Assembly  
-**Development version:** 0.2.0-dev
-
-**Repository:** [https://github.com/painispainyeah/ATL2S-HYPER](https://github.com/painispainyeah/ATL2S-HYPER)
-
----
-
-*ATL2S HYPER – A different foundation for computing.*
+**ATL2S HYPER** · x86-64 · UEFI · C++ / Assembly · 0.2.0-dev
