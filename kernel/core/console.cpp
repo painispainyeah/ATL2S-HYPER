@@ -1,0 +1,501 @@
+#include <stdint.h>
+
+#include "../include/atl2s/boot_info.hpp"
+#include "console.hpp"
+
+static volatile uint32_t* fb = nullptr;
+
+static uint32_t W = 0;
+static uint32_t H = 0;
+static uint32_t P = 0;
+static uint32_t F = 0;
+
+static unsigned cx = 0;
+static unsigned cy = 0;
+
+static constexpr uint32_t BACKGROUND = 0x00101828;
+static constexpr uint32_t FOREGROUND = 0xFFFFFFFF;
+static constexpr uint32_t CURSOR_COLOR = 0xFFB8D7FF;
+
+static bool cursor_visible = false;
+
+static const uint8_t* glyph(char c)
+{
+    static const uint8_t blank[7] = {
+        0, 0, 0, 0, 0, 0, 0
+    };
+
+    static const uint8_t letters[36][7] = {
+        {14,17,17,31,17,17,17},
+        {30,17,17,30,17,17,30},
+        {14,17,16,16,16,17,14},
+        {30,17,17,17,17,17,30},
+        {31,16,16,30,16,16,31},
+        {31,16,16,30,16,16,16},
+        {14,17,16,23,17,17,15},
+        {17,17,17,31,17,17,17},
+        {14,4,4,4,4,4,14},
+        {7,2,2,2,18,18,12},
+        {17,18,20,24,20,18,17},
+        {16,16,16,16,16,16,31},
+        {17,27,21,21,17,17,17},
+        {17,25,21,19,17,17,17},
+        {14,17,17,17,17,17,14},
+        {30,17,17,30,16,16,16},
+        {14,17,17,17,21,18,13},
+        {30,17,17,30,20,18,17},
+        {15,16,16,14,1,1,30},
+        {31,4,4,4,4,4,4},
+        {17,17,17,17,17,17,14},
+        {17,17,17,17,17,10,4},
+        {17,17,17,21,21,21,10},
+        {17,17,10,4,10,17,17},
+        {17,17,10,4,4,4,4},
+        {31,1,2,4,8,16,31},
+
+        {14,17,19,21,25,17,14},
+        {4,12,4,4,4,4,14},
+        {14,17,1,2,4,8,31},
+        {30,1,1,14,1,1,30},
+        {2,6,10,18,31,2,2},
+        {31,16,16,30,1,1,30},
+        {14,16,16,30,17,17,14},
+        {31,1,2,4,8,8,8},
+        {14,17,17,14,17,17,14},
+        {14,17,17,15,1,1,14}
+    };
+
+    if (c >= 'a' && c <= 'z')
+        c -= 32;
+
+    if (c >= 'A' && c <= 'Z')
+        return letters[c - 'A'];
+
+    if (c >= '0' && c <= '9')
+        return letters[26 + c - '0'];
+
+    switch (c)
+    {
+        case '-':
+        {
+            static const uint8_t a[7] = {
+                0,0,0,31,0,0,0
+            };
+            return a;
+        }
+
+        case '_':
+        {
+            static const uint8_t a[7] = {
+                0,0,0,0,0,0,31
+            };
+            return a;
+        }
+
+        case '.':
+        {
+            static const uint8_t a[7] = {
+                0,0,0,0,0,12,12
+            };
+            return a;
+        }
+
+        case ':':
+        {
+            static const uint8_t a[7] = {
+                0,12,12,0,12,12,0
+            };
+            return a;
+        }
+
+        case '>':
+        {
+            static const uint8_t a[7] = {
+                16,8,4,2,4,8,16
+            };
+            return a;
+        }
+
+        case '/':
+        {
+            static const uint8_t a[7] = {
+                1,2,2,4,8,8,16
+            };
+            return a;
+        }
+
+        case '!':
+        {
+            static const uint8_t a[7] = {
+                4,4,4,4,4,0,4
+            };
+            return a;
+        }
+
+        case '\'':
+        {
+            static const uint8_t a[7] = {
+                4,4,8,0,0,0,0
+            };
+            return a;
+        }
+
+        case '?':
+        {
+            static const uint8_t a[7] = {
+                14,17,1,2,4,0,4
+            };
+            return a;
+        }
+
+        case ',':
+        {
+            static const uint8_t a[7] = {
+                0,0,0,0,4,4,8
+            };
+            return a;
+        }
+
+        case '(':
+        {
+            static const uint8_t a[7] = {
+                2,4,8,8,8,4,2
+            };
+            return a;
+        }
+
+        case ')':
+        {
+            static const uint8_t a[7] = {
+                8,4,2,2,2,4,8
+            };
+            return a;
+        }
+
+        case '[':
+        {
+            static const uint8_t a[7] = {
+                14,8,8,8,8,8,14
+            };
+            return a;
+        }
+
+        case ']':
+        {
+            static const uint8_t a[7] = {
+                14,2,2,2,2,2,14
+            };
+            return a;
+        }
+
+        case '=':
+        {
+            static const uint8_t a[7] = {
+                0,31,0,31,0,0,0
+            };
+            return a;
+        }
+
+        case '+':
+        {
+            static const uint8_t a[7] = {
+                0,4,4,31,4,4,0
+            };
+            return a;
+        }
+
+        case '*':
+        {
+            static const uint8_t a[7] = {
+                0,17,10,31,10,17,0
+            };
+            return a;
+        }
+
+        case '#':
+        {
+            static const uint8_t a[7] = {
+                10,31,10,10,31,10,0
+            };
+            return a;
+        }
+
+        case '%':
+        {
+            static const uint8_t a[7] = {
+                17,2,4,8,17,0,0
+            };
+            return a;
+        }
+
+        case '"':
+        {
+            static const uint8_t a[7] = {
+                10,10,0,0,0,0,0
+            };
+            return a;
+        }
+
+        case ';':
+        {
+            static const uint8_t a[7] = {
+                0,12,12,0,4,4,8
+            };
+            return a;
+        }
+
+        case ' ':
+            return blank;
+
+        default:
+            return blank;
+    }
+}
+
+static void pixel(
+    unsigned x,
+    unsigned y,
+    uint32_t color
+)
+{
+    if (!fb || x >= W || y >= H)
+        return;
+
+    fb[(y * (P / 4)) + x] = color;
+}
+
+static void fill_cell(
+    unsigned x,
+    unsigned y,
+    uint32_t color
+)
+{
+    for (unsigned yy = 0; yy < 18; ++yy)
+    {
+        for (unsigned xx = 0; xx < 12; ++xx)
+            pixel(x * 12 + xx, y * 18 + yy, color);
+    }
+}
+
+static void draw(
+    char c,
+    unsigned x,
+    unsigned y
+)
+{
+    const uint8_t* g = glyph(c);
+
+    for (unsigned r = 0; r < 7; ++r)
+    {
+        for (unsigned col = 0; col < 5; ++col)
+        {
+            if (g[r] & (1u << (4 - col)))
+            {
+                for (unsigned yy = 0; yy < 2; ++yy)
+                {
+                    for (unsigned xx = 0; xx < 2; ++xx)
+                    {
+                        pixel(
+                            x + col * 2 + xx,
+                            y + r * 2 + yy,
+                            FOREGROUND
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+static unsigned columns()
+{
+    return W / 12;
+}
+
+static unsigned rows()
+{
+    return H / 18;
+}
+
+static void draw_cursor()
+{
+    if (!fb || !columns() || !rows())
+        return;
+
+    if (cx >= columns() || cy >= rows())
+        return;
+
+    const unsigned x = cx * 12;
+    const unsigned y = cy * 18;
+
+    // Underline cursor. It occupies the bottom two pixels
+    // of the character cell and does not cover the glyph.
+    for (unsigned xx = 1; xx < 11; ++xx)
+    {
+        pixel(x + xx, y + 15, CURSOR_COLOR);
+        pixel(x + xx, y + 16, CURSOR_COLOR);
+    }
+
+    cursor_visible = true;
+}
+
+static void erase_cursor()
+{
+    if (!cursor_visible || !fb)
+        return;
+
+    const unsigned x = cx * 12;
+    const unsigned y = cy * 18;
+
+    for (unsigned xx = 1; xx < 11; ++xx)
+    {
+        pixel(x + xx, y + 15, BACKGROUND);
+        pixel(x + xx, y + 16, BACKGROUND);
+    }
+
+    cursor_visible = false;
+}
+
+void console_init(const A2BootInfo* boot_info)
+{
+    if (boot_info &&
+        boot_info->framebuffer &&
+        boot_info->framebuffer_width &&
+        boot_info->framebuffer_height)
+    {
+        fb = reinterpret_cast<volatile uint32_t*>(
+            static_cast<uintptr_t>(boot_info->framebuffer)
+        );
+
+        W = boot_info->framebuffer_width;
+        H = boot_info->framebuffer_height;
+        P = boot_info->framebuffer_pitch;
+        F = boot_info->framebuffer_format;
+    }
+
+    console_clear();
+}
+
+void console_clear()
+{
+    cursor_visible = false;
+
+    if (fb)
+    {
+        for (unsigned y = 0; y < H; ++y)
+        {
+            for (unsigned x = 0; x < W; ++x)
+                pixel(x, y, BACKGROUND);
+        }
+    }
+
+    cx = 0;
+    cy = 0;
+
+    draw_cursor();
+}
+
+void console_set_cursor(uint32_t x, uint32_t y)
+{
+    erase_cursor();
+
+    const unsigned max_columns = columns();
+    const unsigned max_rows = rows();
+
+    if (!max_columns || !max_rows)
+        return;
+
+    if (x >= max_columns)
+        x = max_columns - 1;
+
+    if (y >= max_rows)
+        y = max_rows - 1;
+
+    cx = x;
+    cy = y;
+
+    draw_cursor();
+}
+
+uint32_t console_get_columns()
+{
+    return columns();
+}
+
+uint32_t console_get_rows()
+{
+    return rows();
+}
+
+void console_put(char c)
+{
+    if (!fb)
+        return;
+
+    const unsigned cols = columns();
+    const unsigned total_rows = rows();
+
+    if (!cols || !total_rows)
+        return;
+
+    erase_cursor();
+
+    if (c == '\r')
+    {
+        cx = 0;
+        draw_cursor();
+        return;
+    }
+
+    if (c == '\n')
+    {
+        cx = 0;
+
+        if (++cy >= total_rows)
+        {
+            console_clear();
+            cy = 0;
+        }
+
+        draw_cursor();
+        return;
+    }
+
+    if (c == '\b')
+    {
+        if (cx)
+        {
+            --cx;
+            fill_cell(cx, cy, BACKGROUND);
+        }
+
+        draw_cursor();
+        return;
+    }
+
+    draw(c, cx * 12, cy * 18);
+
+    ++cx;
+
+    if (cx >= cols)
+    {
+        cx = 0;
+
+        if (++cy >= total_rows)
+        {
+            console_clear();
+            cy = 0;
+        }
+    }
+
+    draw_cursor();
+}
+
+void console_write(const char* text)
+{
+    if (!text)
+        return;
+
+    while (*text)
+        console_put(*text++);
+}
