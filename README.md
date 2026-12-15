@@ -239,3 +239,8 @@ Work in progress and planned areas include:
 ---
 
 **ATL2S HYPER** · x86-64 · UEFI · C++ / Assembly · 0.2.0-dev
+
+
+## Wiki
+
+The [HYPER wiki](wiki/Home.md) contains architecture, boot, kernel/userspace, storage, shell, and development guides.
