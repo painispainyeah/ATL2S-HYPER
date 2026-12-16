@@ -11,6 +11,10 @@
 #include "../../kernel/drivers/storage/ata_pio.hpp"
 
 static char line[256];
+static const char* active_about = "ATL2S HYPER";
+static const char* active_version = "0.2.0-dev";
+static ShellCallback active_halt = nullptr;
+static ShellCallback active_reboot = nullptr;
 static char file_buffer[4096];
 
 static constexpr uint64_t PROGRAM_BUFFER_SIZE = 256 * 1024;
@@ -196,6 +200,11 @@ static void print_number(uint64_t value)
 
 static void shell_prompt(const char* edition)
 {
+    active_about = about ? about : "ATL2S";
+    active_version = version ? version : "0.2.0-dev";
+    active_halt = halt;
+    active_reboot = reboot;
+
     console_write("ATL2S ");
     console_write(edition);
 
@@ -1413,6 +1422,27 @@ static void shell_execute(
             console_put('\n');
         }
     }
+}
+
+uint64_t shell_execute_from_app(const char* input, char* output, uint64_t capacity)
+{
+    if (!input || !output || capacity < 2) return static_cast<uint64_t>(-22);
+
+    char command[256];
+    uint64_t length = 0;
+    while (input[length] && length < sizeof(command) - 1)
+    {
+        command[length] = input[length];
+        ++length;
+    }
+    if (input[length]) return static_cast<uint64_t>(-7);
+    command[length] = 0;
+
+    console_capture_begin(output, static_cast<uint32_t>(
+        capacity > 0xFFFFFFFFULL ? 0xFFFFFFFFu : capacity));
+    shell_execute(command, active_about, active_version,
+                  active_halt, active_reboot);
+    return console_capture_end();
 }
 
 /* =========================================================
