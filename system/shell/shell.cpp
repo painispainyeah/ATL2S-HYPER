@@ -1118,13 +1118,13 @@ static bool execute_program(
     {
         console_write("[A2EX] Could not create process. Error ");
         print_number(static_cast<uint64_t>(-pid));
-        console_write(".\\n");
+        console_write(".\n");
         return true;
     }
 
     console_write("[A2EX] Started process PID ");
     print_number(static_cast<uint64_t>(pid));
-    console_write(".\\n");
+    console_write(".\n");
     return true;
 }
 
