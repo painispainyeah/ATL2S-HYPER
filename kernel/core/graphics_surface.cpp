@@ -333,12 +333,11 @@ namespace ATL2S::Graphics
         target->z = next_z++;
         const uint32_t left = target->frame_x, top = target->frame_y;
         const uint32_t local_x = x - left, local_y = y - top;
-        if (local_y < 25 && local_x >= target->frame_width - 80)
+        const uint32_t from_right = target->frame_width - local_x;
+        if (local_y < 25 && from_right >= 7 && from_right <= 23)
+            target->visible = false; // close
+        else if (local_y < 25 && from_right >= 26 && from_right <= 42)
         {
-            const uint32_t button = (target->frame_width - 1 - local_x) / 19;
-            if (button == 0) target->visible = false; // close
-            else if (button == 1)
-            {
                 if (!target->maximized)
                 {
                     target->restore_x=target->x; target->restore_y=target->y;
@@ -346,7 +345,6 @@ namespace ATL2S::Graphics
                     target->restore_frame_x=target->frame_x; target->restore_frame_y=target->frame_y;
                     target->restore_frame_width=target->frame_width; target->restore_frame_height=target->frame_height;
                     target->x=0; target->y=0; target->frame_x=0; target->frame_y=0;
-                    target->width=console_get_width(); target->height=console_get_height()-28;
                     target->frame_width=console_get_width(); target->frame_height=console_get_height();
                     target->maximized=true;
                 }
@@ -358,9 +356,9 @@ namespace ATL2S::Graphics
                     target->frame_width=target->restore_frame_width; target->frame_height=target->restore_frame_height;
                     target->maximized=false;
                 }
-            }
-            else if (button == 2) target->visible = false; // minimize
         }
+        else if (local_y < 25 && from_right >= 45 && from_right <= 61)
+            target->visible = false; // minimize
         else if (local_y < 25)
         {
             dragging_pid = target->pid;
