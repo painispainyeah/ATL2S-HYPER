@@ -27,6 +27,9 @@ namespace ATL2S::Graphics
         char title[24];
         bool visible;
         bool allocated;
+        bool maximized;
+        uint32_t restore_x, restore_y, restore_width, restore_height;
+        uint32_t restore_frame_x, restore_frame_y, restore_frame_width, restore_frame_height;
     };
 
     struct ProcessGraphics
@@ -71,6 +74,11 @@ namespace ATL2S::Graphics
             surface.title[i] = 0;
         surface.visible = false;
         surface.allocated = false;
+        surface.maximized = false;
+        surface.restore_x = surface.restore_y = 0;
+        surface.restore_width = surface.restore_height = 0;
+        surface.restore_frame_x = surface.restore_frame_y = 0;
+        surface.restore_frame_width = surface.restore_frame_height = 0;
     }
 
     static Surface* find(uint64_t pid, uint32_t layer)
@@ -281,6 +289,84 @@ namespace ATL2S::Graphics
         desktop_pid = pid;
         scene_dirty = true;
         return true;
+    }
+
+    uint64_t pointer_event(uint32_t x, uint32_t y, uint8_t buttons,
+                           uint8_t previous_buttons, int32_t dx, int32_t dy)
+    {
+        static uint64_t dragging_pid = 0;
+        if (!desktop_pid) return 0;
+        const bool pressed = (buttons & 1u) && !(previous_buttons & 1u);
+        const bool released = !(buttons & 1u) && (previous_buttons & 1u);
+        if (released) dragging_pid = 0;
+        if (dragging_pid && (buttons & 1u))
+        {
+            Surface* moving = find(dragging_pid, 0);
+            if (moving)
+            {
+                const int64_t nx = static_cast<int64_t>(moving->x) + dx;
+                const int64_t ny = static_cast<int64_t>(moving->y) + dy;
+                const int64_t fx = static_cast<int64_t>(moving->frame_x) + dx;
+                const int64_t fy = static_cast<int64_t>(moving->frame_y) + dy;
+                moving->x = nx < 0 ? 0u : static_cast<uint32_t>(nx);
+                moving->y = ny < 0 ? 0u : static_cast<uint32_t>(ny);
+                moving->frame_x = fx < 0 ? 0u : static_cast<uint32_t>(fx);
+                moving->frame_y = fy < 0 ? 0u : static_cast<uint32_t>(fy);
+                scene_dirty = true;
+                return dragging_pid;
+            }
+            dragging_pid = 0;
+        }
+        if (!pressed) return 0;
+        Surface* target = nullptr;
+        for (unsigned i = 0; i < MAX_SURFACES; ++i)
+        {
+            Surface& candidate = surfaces[i];
+            if (!candidate.allocated || !candidate.visible || candidate.layer != 0 ||
+                candidate.pid == desktop_pid) continue;
+            const uint32_t left = candidate.frame_x, top = candidate.frame_y;
+            if (x < left || y < top || x >= left + candidate.frame_width ||
+                y >= top + candidate.frame_height) continue;
+            if (!target || candidate.z > target->z) target = &candidate;
+        }
+        if (!target) return desktop_pid;
+        target->z = next_z++;
+        const uint32_t left = target->frame_x, top = target->frame_y;
+        const uint32_t local_x = x - left, local_y = y - top;
+        if (local_y < 25 && local_x >= target->frame_width - 80)
+        {
+            const uint32_t button = (target->frame_width - 1 - local_x) / 19;
+            if (button == 0) target->visible = false; // close
+            else if (button == 1)
+            {
+                if (!target->maximized)
+                {
+                    target->restore_x=target->x; target->restore_y=target->y;
+                    target->restore_width=target->width; target->restore_height=target->height;
+                    target->restore_frame_x=target->frame_x; target->restore_frame_y=target->frame_y;
+                    target->restore_frame_width=target->frame_width; target->restore_frame_height=target->frame_height;
+                    target->x=0; target->y=0; target->frame_x=0; target->frame_y=0;
+                    target->width=console_get_width(); target->height=console_get_height()-28;
+                    target->frame_width=console_get_width(); target->frame_height=console_get_height();
+                    target->maximized=true;
+                }
+                else
+                {
+                    target->x=target->restore_x; target->y=target->restore_y;
+                    target->width=target->restore_width; target->height=target->restore_height;
+                    target->frame_x=target->restore_frame_x; target->frame_y=target->restore_frame_y;
+                    target->frame_width=target->restore_frame_width; target->frame_height=target->restore_frame_height;
+                    target->maximized=false;
+                }
+            }
+            else if (button == 2) target->visible = false; // minimize
+        }
+        else if (local_y < 25)
+        {
+            dragging_pid = target->pid;
+        }
+        scene_dirty = true;
+        return target->pid;
     }
 
     bool configure_window(uint64_t caller_pid, uint64_t target_pid,
