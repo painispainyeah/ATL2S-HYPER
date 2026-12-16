@@ -5,6 +5,7 @@
 #include "../include/atl2s/arch.hpp"
 
 #include "console.hpp"
+#include "../include/atl2s/physical_memory.hpp"
 #include "../../drivers/mouse.hpp"
 
 #include "../../system/shell/shell.hpp"
@@ -52,6 +53,19 @@ void kernel_main(A2BootInfo* boot)
     console_write("[ARCH] TSS initialized.\n");
     console_write("[ARCH] IDT initialized.\n");
     console_write("[ARCH] Syscall gate installed at 0x80.\n\n");
+
+    console_write("[MEMORY] Initializing physical page allocator...\\n");
+    if (ATL2S::Memory::initialize(boot))
+    {
+        console_write("[MEMORY] Free pages: ");
+        // Keep early boot logging simple; the allocator is available to
+        // address-space and process creation code from this point onward.
+        console_write("ready.\\n");
+    }
+    else
+    {
+        console_write("[MEMORY] Physical page allocator unavailable.\\n");
+    }
 
     console_write("[RING3] Initializing userspace...\n");
 
