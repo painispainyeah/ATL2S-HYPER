@@ -241,6 +241,47 @@ namespace ATL2S::Process
         return current ? current->pid : 0;
     }
 
+    uint64_t snapshot(ProcessInfo* output, uint64_t capacity)
+    {
+        if (!output || !capacity)
+            return 0;
+
+        uint64_t count = 0;
+        for (unsigned i = 0; i < MAX_PROCESSES && count < capacity; ++i)
+        {
+            const Process& process = processes[i];
+            if (process.state == State::FREE || process.state == State::ZOMBIE)
+                continue;
+
+            ProcessInfo& item = output[count++];
+            item.pid = process.pid;
+            item.state = process.state == State::RUNNING ? 2u : 1u;
+            copy_name(item.name, process.name);
+            item.reserved = 0;
+        }
+        return count;
+    }
+
+    int64_t terminate(uint64_t pid)
+    {
+        if (!pid)
+            return -22;
+
+        for (unsigned i = 0; i < MAX_PROCESSES; ++i)
+        {
+            Process& process = processes[i];
+            if (process.state == State::FREE || process.state == State::ZOMBIE ||
+                process.pid != pid)
+                continue;
+
+            if (&process == current)
+                return 1; // The syscall layer converts this into self-exit.
+            process.state = State::ZOMBIE;
+            return 0;
+        }
+        return -3;
+    }
+
     static int64_t create_process(
         const uint8_t* image,
         uint64_t image_size,
