@@ -76,6 +76,10 @@ namespace ATL2S::Arch
 
         clear_space(space);
 
+        uint64_t* user_directory = nullptr;
+        uint64_t* stack_table = nullptr;
+        uint64_t* kernel_table = nullptr;
+
         space->pml4 = allocate_table();
         space->pdpt = allocate_table();
         if (!space->pml4 || !space->pdpt)
@@ -122,7 +126,7 @@ namespace ATL2S::Arch
             space->pdpt | PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER;
         table(space->pdpt)[1] |= PAGE_USER;
 
-        uint64_t* user_directory = table(space->page_directories[1]);
+        user_directory = table(space->page_directories[1]);
         for (unsigned i = 0; i < 8; ++i)
         {
             user_directory[i] =
@@ -138,7 +142,7 @@ namespace ATL2S::Arch
             space->kernel_stack_page_table |
             PAGE_PRESENT | PAGE_WRITABLE;
 
-        uint64_t* stack_table = table(space->stack_page_table);
+        stack_table = table(space->stack_page_table);
         for (uint64_t i = 0; i < USER_STACK_PAGE_COUNT; ++i)
         {
             const uint64_t frame = ATL2S::Memory::allocate_page();
@@ -149,7 +153,7 @@ namespace ATL2S::Arch
                 PAGE_PRESENT | PAGE_WRITABLE | PAGE_USER;
         }
 
-        uint64_t* kernel_table = table(space->kernel_stack_page_table);
+        kernel_table = table(space->kernel_stack_page_table);
         for (uint64_t i = 0; i < PROCESS_KERNEL_STACK_PAGE_COUNT; ++i)
         {
             const uint64_t frame = ATL2S::Memory::allocate_page();
