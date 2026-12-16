@@ -200,11 +200,6 @@ static void print_number(uint64_t value)
 
 static void shell_prompt(const char* edition)
 {
-    active_about = about ? about : "ATL2S";
-    active_version = version ? version : "0.2.0-dev";
-    active_halt = halt;
-    active_reboot = reboot;
-
     console_write("ATL2S ");
     console_write(edition);
 
@@ -1457,6 +1452,11 @@ void shell_run(
     ShellCallback reboot
 )
 {
+    active_about = about ? about : "ATL2S";
+    active_version = version ? version : "0.2.0-dev";
+    active_halt = halt;
+    active_reboot = reboot;
+
     console_write("ATL2S ");
     console_write(edition);
     console_write(" command shell\n");
