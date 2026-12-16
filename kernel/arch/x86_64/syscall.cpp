@@ -291,7 +291,7 @@ void arch_syscall_handler(SyscallFrame* frame)
 
         // ------------------------------------------------
         // 10: Draw bounded NUL-terminated text
-        // RDI=text, RSI=x, RDX=y, RCX=color
+        // RDI=text, RSI=x, RDX=y, R8=color
         // ------------------------------------------------
         case 10:
         {
@@ -328,7 +328,7 @@ void arch_syscall_handler(SyscallFrame* frame)
                 text,
                 static_cast<uint32_t>(frame->rsi),
                 static_cast<uint32_t>(frame->rdx),
-                static_cast<uint32_t>(frame->rcx)
+                static_cast<uint32_t>(frame->r8)
             );
             frame->rax = 0;
             return;
