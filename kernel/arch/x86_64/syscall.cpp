@@ -561,6 +561,50 @@ void arch_syscall_handler(SyscallFrame* frame)
             return;
         }
 
+        // 20: Copy a bounded process snapshot to user memory.
+        // RDI=ProcessInfo array, RSI=capacity. State 1=runnable, 2=running.
+        case 20:
+        {
+            const uint64_t capacity = frame->rsi;
+            if (!capacity || capacity > 16 ||
+                !valid_user_range(
+                    frame->rdi,
+                    capacity * sizeof(ATL2S::Process::ProcessInfo)))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+
+            ATL2S::Process::ProcessInfo snapshot[16] = {};
+            const uint64_t count =
+                ATL2S::Process::snapshot(snapshot, capacity);
+            auto* output =
+                reinterpret_cast<ATL2S::Process::ProcessInfo*>(frame->rdi);
+
+            for (uint64_t i = 0; i < count; ++i)
+                output[i] = snapshot[i];
+
+            frame->rax = count;
+            return;
+        }
+
+        // 21: Terminate a process by PID. A process may terminate itself.
+        case 21:
+        {
+            const int64_t result =
+                ATL2S::Process::terminate(frame->rdi);
+
+            if (result == 1)
+            {
+                ring3_exit_code = EXIT_CODE_ABORTED;
+                frame->rax = SYSCALL_EXIT_MAGIC;
+                return;
+            }
+
+            frame->rax = static_cast<uint64_t>(result);
+            return;
+        }
+
         default:
         {
             frame->rax = static_cast<uint64_t>(-38);
