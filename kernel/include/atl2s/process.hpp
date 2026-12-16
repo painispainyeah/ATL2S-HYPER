@@ -25,6 +25,15 @@ namespace ATL2S::Process
 
     Arch::AddressSpace* current_address_space();
     uint64_t current_pid();
+
+    // A terminal process owns bounded input/output queues inherited by its
+    // CLI children. Graphical processes keep using their own drawing syscalls.
+    void register_terminal();
+    bool write_terminal_output(const char* data, uint64_t length);
+    uint64_t read_terminal_output(uint64_t owner_pid, char* output, uint64_t capacity);
+    uint64_t write_terminal_input(uint64_t owner_pid, const char* input, uint64_t length);
+    bool read_terminal_input(char* value);
+    uint64_t terminal_child_count();
     uint64_t snapshot(ProcessInfo* output, uint64_t capacity);
     int64_t terminate(uint64_t pid);
 }
