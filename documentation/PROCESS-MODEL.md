@@ -44,6 +44,7 @@ Shell commands:
 | 19 | Spawn an ELF process from the caller's memory | RDI=image, RSI=image_size |
 | 20 | Copy process information to user memory | RDI=ProcessInfo[], RSI=capacity |
 | 21 | Terminate a process | RDI=PID |
+| 22 | Update the kernel mouse-pointer overlay | RDI=x, RSI=y, RDX=scale, RCX=visible |
 
 ProcessInfo is a 40-byte record: 64-bit PID, 32-bit state (1 runnable, 2 running), 24-byte name, and a 32-bit reserved field.
 
@@ -52,5 +53,7 @@ ProcessInfo is a 40-byte record: 64-bit PID, 32-bit state (1 runnable, 2 running
 The A2FS implementation still has global buffers and mount state. On this single-core kernel, A2FS operations are serialized: syscall gates disable interrupts, and the kernel shell disables interrupts while executing a command. This prevents timer preemption inside filesystem transactions.
 
 Graphical syscalls still draw into the shared framebuffer/backbuffer. There is not yet a per-process surface compositor or independent desktop window surface for each process. Processes execute concurrently, but graphical apps currently share the display.
+
+The batched drawing syscall (18) reduces per-primitive Ring 3 transitions. The cursor-overlay syscall (22) updates the pointer independently; cursor movement restores the old pointer rectangle from the backbuffer and redraws only the pointer instead of repainting the entire desktop.
 
 The kernel and A-Shell CI workflows compile make kernel and the HYPER A-Shell ELF respectively. Runtime boot/scheduler testing is still required on the target machine or in a configured emulator.
