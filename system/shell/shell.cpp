@@ -192,7 +192,7 @@ static bool parse_process_id(const char* text, uint64_t* value)
     if (!text || !value)
         return false;
 
-    while (*text == ' ' || *text == '\\t')
+    while (*text == ' ' || *text == '\t')
         ++text;
 
     if (*text < '0' || *text > '9')
@@ -208,7 +208,7 @@ static bool parse_process_id(const char* text, uint64_t* value)
         ++text;
     }
 
-    while (*text == ' ' || *text == '\\t')
+    while (*text == ' ' || *text == '\t')
         ++text;
 
     if (*text)
@@ -223,18 +223,18 @@ static void execute_process_list()
     ATL2S::Process::ProcessInfo items[16] = {};
     const uint64_t count = ATL2S::Process::snapshot(items, 16);
 
-    console_write("PID      STATE     NAME\\n");
+    console_write("PID      STATE     NAME\n");
     for (uint64_t i = 0; i < count; ++i)
     {
         print_number(items[i].pid);
         console_write("      ");
         console_write(items[i].state == 2 ? "RUNNING   " : "RUNNABLE  ");
         console_write(items[i].name);
-        console_put('\\n');
+        console_put('\n');
     }
 
     if (!count)
-        console_write("No user processes are running.\\n");
+        console_write("No user processes are running.\n");
 }
 
 static void execute_process_kill(const char* arguments)
@@ -242,7 +242,7 @@ static void execute_process_kill(const char* arguments)
     uint64_t pid = 0;
     if (!parse_process_id(arguments, &pid))
     {
-        console_write("Usage: kill PID\\n");
+        console_write("Usage: kill PID\n");
         return;
     }
 
@@ -251,15 +251,15 @@ static void execute_process_kill(const char* arguments)
     {
         console_write("Termination requested for PID ");
         print_number(pid);
-        console_write(".\\n");
+        console_write(".\n");
     }
     else if (result == 1)
     {
-        console_write("Use EXIT to close the current application.\\n");
+        console_write("Use EXIT to close the current application.\n");
     }
     else
     {
-        console_write("No such process.\\n");
+        console_write("No such process.\n");
     }
 }
 
