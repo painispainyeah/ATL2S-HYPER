@@ -265,6 +265,11 @@ namespace ATL2S::Process
         return current ? current->pid : 0;
     }
 
+    uint64_t current_terminal_owner()
+    {
+        return current ? current->terminal_owner : 0;
+    }
+
     static Process* find_process(uint64_t pid)
     {
         if (!pid) return nullptr;
