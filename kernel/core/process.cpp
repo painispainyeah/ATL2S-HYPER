@@ -4,7 +4,7 @@
 #include "atl2s/process.hpp"
 #include "atl2s/physical_memory.hpp"
 #include "atl2s/arch.hpp"
-#include "../../core/console.hpp"
+#include "console.hpp"
 
 extern "C" [[noreturn]] void arch_exception_handler(
     uint64_t, uint64_t, uint64_t, uint64_t, uint64_t
