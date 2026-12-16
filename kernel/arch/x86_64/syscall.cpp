@@ -179,6 +179,15 @@ static bool copy_user_path(
     return false;
 }
 
+extern "C" void arch_forget_process_input(uint64_t pid)
+{
+    if (!pid) return;
+    for (unsigned i = 0; i < INPUT_QUEUE_COUNT; ++i)
+        if (input_queues[i].pid == pid) input_queues[i] = {};
+    if (focused_input_pid == pid) focused_input_pid = desktop_input_pid;
+    if (desktop_input_pid == pid) desktop_input_pid = focused_input_pid = 0;
+}
+
 extern "C"
 void arch_syscall_handler(SyscallFrame* frame)
 {
@@ -538,9 +547,11 @@ void arch_syscall_handler(SyscallFrame* frame)
             {
                 key = static_cast<uint8_t>(keyboard_pollchar());
                 if (key && focused_input_pid && focused_input_pid != pid)
+                {
                     route_key(focused_input_pid, key);
+                    key = 0; // Do not leak focused-app keystrokes to the desktop.
+                }
             }
-
             if (key == 3)
             {
                 ring3_exit_code = EXIT_CODE_ABORTED;
