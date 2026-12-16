@@ -868,3 +868,155 @@ void console_draw_text(
             break;
     }
 }
+
+static void surface_pixel(
+    const uint64_t* pages,
+    uint32_t page_count,
+    uint32_t width,
+    uint32_t height,
+    uint32_t x,
+    uint32_t y,
+    uint32_t color
+)
+{
+    if (!pages || x >= width || y >= height) return;
+    const uint64_t offset =
+        (static_cast<uint64_t>(y) * width + x) * sizeof(uint32_t);
+    const uint32_t page_index = static_cast<uint32_t>(offset / 4096);
+    if (page_index >= page_count) return;
+    auto* page = reinterpret_cast<uint32_t*>(
+        static_cast<uintptr_t>(pages[page_index])
+    );
+    page[(offset % 4096) / sizeof(uint32_t)] = color;
+}
+
+void console_surface_fill_rect(
+    const uint64_t* pages,
+    uint32_t page_count,
+    uint32_t surface_width,
+    uint32_t surface_height,
+    uint32_t x,
+    uint32_t y,
+    uint32_t width,
+    uint32_t height,
+    uint32_t color
+)
+{
+    if (!pages || !width || !height || x >= surface_width || y >= surface_height)
+        return;
+
+    uint64_t right = static_cast<uint64_t>(x) + width;
+    uint64_t bottom = static_cast<uint64_t>(y) + height;
+    if (right > surface_width) right = surface_width;
+    if (bottom > surface_height) bottom = surface_height;
+
+    for (uint32_t py = y; py < bottom; ++py)
+    {
+        const uint64_t first =
+            (static_cast<uint64_t>(py) * surface_width + x) * sizeof(uint32_t);
+        uint32_t page_index = static_cast<uint32_t>(first / 4096);
+        uint32_t page_offset = static_cast<uint32_t>((first % 4096) / 4);
+        uint32_t px = x;
+
+        while (px < right && page_index < page_count)
+        {
+            auto* row = reinterpret_cast<uint32_t*>(
+                static_cast<uintptr_t>(pages[page_index])
+            );
+            const uint32_t available = 1024 - page_offset;
+            const uint32_t remaining = static_cast<uint32_t>(right - px);
+            const uint32_t run = available < remaining ? available : remaining;
+            for (uint32_t i = 0; i < run; ++i)
+                row[page_offset + i] = color;
+            px += run;
+            ++page_index;
+            page_offset = 0;
+        }
+    }
+}
+
+void console_surface_draw_text(
+    const uint64_t* pages,
+    uint32_t page_count,
+    uint32_t surface_width,
+    uint32_t surface_height,
+    const char* text,
+    uint32_t x,
+    uint32_t y,
+    uint32_t color
+)
+{
+    if (!pages || !text) return;
+    const uint32_t origin_x = x;
+
+    while (*text && y < surface_height)
+    {
+        const char c = *text++;
+        if (c == '\n')
+        {
+            x = origin_x;
+            y += 18;
+            continue;
+        }
+        if (c == '\r')
+        {
+            x = origin_x;
+            continue;
+        }
+
+        const uint8_t* g = glyph(c);
+        for (unsigned row = 0; row < 7; ++row)
+        {
+            for (unsigned col = 0; col < 5; ++col)
+            {
+                if (!(g[row] & (1u << (4 - col)))) continue;
+                for (unsigned yy = 0; yy < 2; ++yy)
+                    for (unsigned xx = 0; xx < 2; ++xx)
+                        surface_pixel(
+                            pages, page_count, surface_width, surface_height,
+                            x + col * 2 + xx, y + row * 2 + yy, color
+                        );
+            }
+        }
+
+        x += 12;
+        if (x >= surface_width)
+        {
+            x = origin_x;
+            y += 18;
+        }
+    }
+}
+
+void console_blit_surface(
+    const uint64_t* pages,
+    uint32_t page_count,
+    uint32_t surface_width,
+    uint32_t surface_height,
+    uint32_t x,
+    uint32_t y
+)
+{
+    if (!pages || !fb || x >= W || y >= H) return;
+
+    uint32_t copy_width = surface_width;
+    uint32_t copy_height = surface_height;
+    if (copy_width > W - x) copy_width = W - x;
+    if (copy_height > H - y) copy_height = H - y;
+
+    for (uint32_t sy = 0; sy < copy_height; ++sy)
+    {
+        for (uint32_t sx = 0; sx < copy_width; ++sx)
+        {
+            const uint64_t offset =
+                (static_cast<uint64_t>(sy) * surface_width + sx) * 4;
+            const uint32_t page_index = static_cast<uint32_t>(offset / 4096);
+            if (page_index >= page_count) continue;
+            const auto* page = reinterpret_cast<const uint32_t*>(
+                static_cast<uintptr_t>(pages[page_index])
+            );
+            const uint32_t color = page[(offset % 4096) / 4];
+            pixel_backbuffer(x + sx, y + sy, color);
+        }
+    }
+}
