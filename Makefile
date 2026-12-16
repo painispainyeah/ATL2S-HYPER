@@ -106,6 +106,9 @@ $(BUILD)/console.o: kernel/core/console.cpp | $(BUILD)
 $(BUILD)/keyboard.o: drivers/keyboard.cpp | $(BUILD)
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
+$(BUILD)/mouse.o: drivers/mouse.cpp drivers/mouse.hpp | $(BUILD)
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
 $(BUILD)/shell.o: system/shell/shell.cpp system/shell/shell.hpp system/shell/copy.hpp | $(BUILD)
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
