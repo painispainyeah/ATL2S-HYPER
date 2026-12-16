@@ -43,6 +43,18 @@ namespace ATL2S::Process
         uint64_t* saved_frame;
         Arch::AddressSpace address_space;
         char name[24];
+
+        // Terminal ownership is inherited by CLI child processes.
+        uint64_t terminal_owner;
+        bool terminal_session;
+        uint32_t output_read;
+        uint32_t output_write;
+        uint32_t output_count;
+        uint32_t input_read;
+        uint32_t input_write;
+        uint32_t input_count;
+        char terminal_output[8192];
+        char terminal_input[1024];
     };
 
     static constexpr unsigned MAX_PROCESSES = 16;
@@ -172,6 +184,12 @@ namespace ATL2S::Process
             process.pid = 0;
             process.saved_frame = nullptr;
             process.name[0] = 0;
+            process.terminal_owner = 0;
+            process.terminal_session = false;
+            process.output_read = process.output_write = 0;
+            process.output_count = 0;
+            process.input_read = process.input_write = 0;
+            process.input_count = 0;
             process.state = State::FREE;
         }
     }
@@ -215,6 +233,12 @@ namespace ATL2S::Process
             processes[i].state = State::FREE;
             processes[i].saved_frame = nullptr;
             processes[i].name[0] = 0;
+            processes[i].terminal_owner = 0;
+            processes[i].terminal_session = false;
+            processes[i].output_read = processes[i].output_write = 0;
+            processes[i].output_count = 0;
+            processes[i].input_read = processes[i].input_write = 0;
+            processes[i].input_count = 0;
         }
 
         remap_pic();
@@ -239,6 +263,149 @@ namespace ATL2S::Process
     uint64_t current_pid()
     {
         return current ? current->pid : 0;
+    }
+
+    uint64_t current_terminal_owner()
+    {
+        return current ? current->terminal_owner : 0;
+    }
+
+    static Process* find_process(uint64_t pid)
+    {
+        if (!pid) return nullptr;
+        for (unsigned i = 0; i < MAX_PROCESSES; ++i)
+        {
+            Process& process = processes[i];
+            if (process.pid == pid &&
+                process.state != State::FREE &&
+                process.state != State::ZOMBIE)
+                return &process;
+        }
+        return nullptr;
+    }
+
+    void register_terminal()
+    {
+        if (!current) return;
+        current->terminal_session = true;
+        current->terminal_owner = current->pid;
+        current->output_read = current->output_write = 0;
+        current->output_count = 0;
+        current->input_read = current->input_write = 0;
+        current->input_count = 0;
+    }
+
+    bool write_terminal_output(const char* data, uint64_t length)
+    {
+        if (!current || !current->terminal_owner || !data)
+            return false;
+
+        Process* owner = find_process(current->terminal_owner);
+        if (!owner || !owner->terminal_session)
+            return false;
+
+        for (uint64_t i = 0; i < length; ++i)
+        {
+            if (owner->output_count == sizeof(owner->terminal_output))
+            {
+                owner->output_read =
+                    (owner->output_read + 1) % sizeof(owner->terminal_output);
+                --owner->output_count;
+            }
+            owner->terminal_output[owner->output_write] = data[i];
+            owner->output_write =
+                (owner->output_write + 1) % sizeof(owner->terminal_output);
+            ++owner->output_count;
+        }
+        return true;
+    }
+
+    uint64_t read_terminal_output(
+        uint64_t owner_pid, char* output, uint64_t capacity)
+    {
+        if (!current || current->pid != owner_pid ||
+            !current->terminal_session || !output || !capacity)
+            return 0;
+
+        uint64_t count = 0;
+        while (count < capacity && current->output_count)
+        {
+            output[count++] = current->terminal_output[current->output_read];
+            current->output_read =
+                (current->output_read + 1) % sizeof(current->terminal_output);
+            --current->output_count;
+        }
+        return count;
+    }
+
+    uint64_t write_terminal_input(
+        uint64_t owner_pid, const char* input, uint64_t length)
+    {
+        if (!current || current->pid != owner_pid ||
+            !current->terminal_session || !input)
+            return 0;
+
+        uint64_t count = 0;
+        for (uint64_t i = 0; i < length; ++i)
+        {
+            if (current->input_count == sizeof(current->terminal_input))
+                break;
+            current->terminal_input[current->input_write] = input[i];
+            current->input_write =
+                (current->input_write + 1) % sizeof(current->terminal_input);
+            ++current->input_count;
+            ++count;
+        }
+        return count;
+    }
+
+    bool read_terminal_input(char* value)
+    {
+        if (!current || !current->terminal_owner || !value)
+            return false;
+
+        Process* owner = find_process(current->terminal_owner);
+        if (!owner || !owner->input_count)
+            return false;
+
+        *value = owner->terminal_input[owner->input_read];
+        owner->input_read =
+            (owner->input_read + 1) % sizeof(owner->terminal_input);
+        --owner->input_count;
+        return true;
+    }
+
+    uint64_t terminal_child_count()
+    {
+        if (!current)
+            return 0;
+
+        uint64_t count = 0;
+        if (current->terminal_session)
+        {
+            for (unsigned i = 0; i < MAX_PROCESSES; ++i)
+            {
+                const Process& process = processes[i];
+                if (process.state != State::FREE &&
+                    process.state != State::ZOMBIE &&
+                    process.pid != current->pid &&
+                    process.terminal_owner == current->pid)
+                    ++count;
+            }
+            return count;
+        }
+
+        // Desktop shells use this query to stop consuming keyboard input
+        // while any GUI terminal owns the foreground input stream.
+        for (unsigned i = 0; i < MAX_PROCESSES; ++i)
+        {
+            const Process& process = processes[i];
+            if (process.state != State::FREE &&
+                process.state != State::ZOMBIE &&
+                process.terminal_session)
+                ++count;
+        }
+        return count;
     }
 
     uint64_t snapshot(ProcessInfo* output, uint64_t capacity)
@@ -300,6 +467,14 @@ namespace ATL2S::Process
         process->pid = next_pid++;
         process->saved_frame = nullptr;
         process->name[0] = 0;
+        process->terminal_session = false;
+        process->terminal_owner = current
+            ? (current->terminal_session ? current->pid : current->terminal_owner)
+            : 0;
+        process->output_read = process->output_write = 0;
+        process->output_count = 0;
+        process->input_read = process->input_write = 0;
+        process->input_count = 0;
 
         if (!Arch::address_space_create(&process->address_space))
         {
