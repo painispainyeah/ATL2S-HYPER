@@ -5,6 +5,9 @@
 #include "atl2s/physical_memory.hpp"
 #include "atl2s/arch.hpp"
 #include "console.hpp"
+#include "atl2s/graphics_surface.hpp"
+
+extern "C" void arch_forget_process_input(uint64_t pid);
 
 extern "C" [[noreturn]] void arch_exception_handler(
     uint64_t, uint64_t, uint64_t, uint64_t, uint64_t
@@ -181,6 +184,8 @@ namespace ATL2S::Process
                 continue;
 
             Arch::address_space_destroy(&process.address_space);
+            ATL2S::Graphics::destroy(process.pid);
+            arch_forget_process_input(process.pid);
             process.pid = 0;
             process.saved_frame = nullptr;
             process.name[0] = 0;

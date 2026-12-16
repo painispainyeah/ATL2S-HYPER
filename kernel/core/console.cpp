@@ -868,3 +868,17 @@ void console_draw_text(
             break;
     }
 }
+
+
+void console_blit_row(uint32_t x, uint32_t y, uint32_t width, const uint32_t* pixels)
+{
+    if (!fb || !pixels || y >= H || x >= W || !width || W > BACKBUFFER_WIDTH || H > BACKBUFFER_HEIGHT) return;
+    uint64_t right = static_cast<uint64_t>(x) + width;
+    if (right > W) right = W;
+    const uint32_t count = static_cast<uint32_t>(right - x);
+    uint32_t* destination = backbuffer + static_cast<uint64_t>(y) * BACKBUFFER_WIDTH + x;
+    for (uint32_t i = 0; i < count; ++i)
+        if (pixels[i] & 0xFF000000u) destination[i] = convert_pixel(pixels[i] & 0x00FFFFFFu);
+    mark_dirty(x, y);
+    mark_dirty(static_cast<unsigned>(right - 1), y);
+}

@@ -1,10 +1,11 @@
-name: HYPER kernel build
+name: HYPER kernel build # compositor and terminal integration
 
 on:
   push:
     branches:
       - process-multitasking
       - terminal-io-routing
+      - desktop-compositor-complete
   pull_request:
     branches:
       - main
