@@ -3,6 +3,7 @@
 
 #include "atl2s/graphics_surface.hpp"
 #include "atl2s/physical_memory.hpp"
+#include "atl2s/process.hpp"
 #include "console.hpp"
 
 namespace ATL2S::Graphics
@@ -137,6 +138,8 @@ namespace ATL2S::Graphics
         return true;
     }
 
+    static uint32_t automatic_window_index = 0;
+
     static Surface* ensure_layer(uint64_t pid, uint32_t layer)
     {
         if (!pid || layer > 1) return nullptr;
@@ -147,11 +150,83 @@ namespace ATL2S::Graphics
             if (!surfaces[i].allocated) { slot = &surfaces[i]; break; }
         if (!slot) return nullptr;
 
-        uint32_t w = console_get_width();
-        uint32_t h = console_get_height();
-        if (!w || w > MAX_WIDTH) w = MAX_WIDTH;
-        if (!h || h > MAX_HEIGHT) h = MAX_HEIGHT;
-        if (!allocate_surface(*slot, pid, layer, w, h)) return nullptr;
+        const uint32_t display_width =
+            console_get_width() && console_get_width() <= MAX_WIDTH
+                ? console_get_width() : MAX_WIDTH;
+        const uint32_t display_height =
+            console_get_height() && console_get_height() <= MAX_HEIGHT
+                ? console_get_height() : MAX_HEIGHT;
+
+        // The registered desktop owns the full-screen surface. Every other
+        // process gets a real window by default, before its first draw call.
+        // This makes applications windowed even if the desktop has not yet
+        // had a chance to issue configure_window after spawning them.
+        uint32_t w = display_width;
+        uint32_t h = display_height;
+        if (pid != desktop_pid && layer == 0)
+        {
+            w = display_width > 800 ? 720 :
+                (display_width > 360 ? display_width - 80 : display_width);
+            h = display_height > 560 ? 460 :
+                (display_height > 300 ? display_height - 100 : display_height);
+            if (w < 280) w = display_width;
+            if (h < 180) h = display_height;
+        }
+        else if (pid != desktop_pid && layer == 1)
+        {
+            Surface* base = find(pid, 0);
+            if (base) { w = base->width; h = base->height; }
+        }
+
+        if (!allocate_surface(*slot, pid, layer, w, h))
+            return nullptr;
+
+        if (pid != desktop_pid && layer == 0)
+        {
+            const uint32_t frame_width = w + 6;
+            const uint32_t frame_height = h + 28;
+            const uint32_t cascade = (automatic_window_index++ % 8) * 24;
+            uint32_t frame_x = display_width > frame_width
+                ? (display_width - frame_width) / 2 + cascade : 0;
+            uint32_t frame_y = display_height > frame_height
+                ? (display_height - frame_height) / 2 + cascade : 0;
+            if (frame_width >= display_width)
+                frame_x = 0;
+            else if (frame_x + frame_width > display_width)
+                frame_x = display_width - frame_width;
+            if (frame_height >= display_height)
+                frame_y = 0;
+            else if (frame_y + frame_height > display_height)
+                frame_y = display_height - frame_height;
+
+            slot->x = frame_x + 3;
+            slot->y = frame_y + 25;
+            slot->frame_x = frame_x;
+            slot->frame_y = frame_y;
+            slot->frame_width = frame_width;
+            slot->frame_height = frame_height;
+            slot->z = next_z++;
+
+            ATL2S::Process::ProcessInfo info[16]{};
+            const uint64_t count = ATL2S::Process::snapshot(info, 16);
+            const char* title = "Application";
+            for (uint64_t i = 0; i < count && i < 16; ++i)
+            {
+                if (info[i].pid == pid && info[i].name[0])
+                {
+                    title = info[i].name;
+                    break;
+                }
+            }
+            unsigned i = 0;
+            while (title[i] && i + 1 < sizeof(slot->title))
+            {
+                slot->title[i] = title[i];
+                ++i;
+            }
+            slot->title[i] = 0;
+        }
+
         return slot;
     }
 
