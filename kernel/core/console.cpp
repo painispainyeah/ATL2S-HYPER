@@ -19,6 +19,28 @@ static constexpr uint32_t CURSOR_COLOR = 0xFFB8D7FF;
 
 static bool cursor_visible = false;
 
+static char* capture_output = nullptr;
+static uint32_t capture_capacity = 0;
+static uint32_t capture_length = 0;
+
+void console_capture_begin(char* buffer, uint32_t capacity)
+{
+    capture_output = buffer;
+    capture_capacity = capacity;
+    capture_length = 0;
+    if (capture_output && capture_capacity) capture_output[0] = 0;
+}
+
+uint32_t console_capture_end()
+{
+    const uint32_t result = capture_length;
+    capture_output = nullptr;
+    capture_capacity = 0;
+    capture_length = 0;
+    return result;
+}
+
+
 static const uint8_t* glyph(char c)
 {
     static const uint8_t blank[7] = {
@@ -252,24 +274,43 @@ static const uint8_t* glyph(char c)
     }
 }
 
-static void pixel(
-    unsigned x,
-    unsigned y,
-    uint32_t color
-)
-{
-    if (!fb || x >= W || y >= H)
-        return;
+static constexpr unsigned BACKBUFFER_WIDTH = 1920;
+static constexpr unsigned BACKBUFFER_HEIGHT = 1080;
+static uint32_t backbuffer[BACKBUFFER_WIDTH * BACKBUFFER_HEIGHT];
 
-    // GOP format 1 stores red in the low byte; format 0 stores blue.
+static uint32_t convert_pixel(uint32_t color)
+{
     if (F == 1)
-    {
         color = (color & 0xFF00FF00u) |
                 ((color & 0x000000FFu) << 16) |
                 ((color & 0x00FF0000u) >> 16);
-    }
+    return color;
+}
 
-    fb[(y * (P / 4)) + x] = color;
+static void pixel(unsigned x, unsigned y, uint32_t color)
+{
+    if (!fb || x >= W || y >= H) return;
+    fb[(y * (P / 4)) + x] = convert_pixel(color);
+}
+
+static void pixel_backbuffer(unsigned x, unsigned y, uint32_t color)
+{
+    if (!fb || x >= W || y >= H) return;
+    if (W > BACKBUFFER_WIDTH || H > BACKBUFFER_HEIGHT)
+    {
+        pixel(x, y, color);
+        return;
+    }
+    backbuffer[y * BACKBUFFER_WIDTH + x] = convert_pixel(color);
+}
+
+void console_present()
+{
+    if (!fb || W > BACKBUFFER_WIDTH || H > BACKBUFFER_HEIGHT) return;
+    const unsigned stride = P / 4;
+    for (unsigned y = 0; y < H; ++y)
+        for (unsigned x = 0; x < W; ++x)
+            fb[y * stride + x] = backbuffer[y * BACKBUFFER_WIDTH + x];
 }
 
 static void fill_cell(
@@ -386,6 +427,12 @@ void console_init(const A2BootInfo* boot_info)
 
 void console_clear()
 {
+    if (capture_output)
+    {
+        capture_length = 0;
+        if (capture_capacity) capture_output[0] = 0;
+        return;
+    }
     cursor_visible = false;
 
     if (fb)
@@ -437,6 +484,16 @@ uint32_t console_get_rows()
 
 void console_put(char c)
 {
+    if (capture_output)
+    {
+        if (capture_length + 1 < capture_capacity)
+        {
+            capture_output[capture_length++] = c;
+            capture_output[capture_length] = 0;
+        }
+        return;
+    }
+
     if (!fb)
         return;
 
@@ -537,7 +594,7 @@ void console_fill_rect(
 
     for (uint32_t py = y; py < bottom; ++py)
         for (uint32_t px = x; px < right; ++px)
-            pixel(px, py, color);
+            pixel_backbuffer(px, py, color);
 }
 
 static void draw_color(
@@ -557,7 +614,7 @@ static void draw_color(
             {
                 for (unsigned yy = 0; yy < 2; ++yy)
                     for (unsigned xx = 0; xx < 2; ++xx)
-                        pixel(x + col * 2 + xx, y + r * 2 + yy, color);
+                        pixel_backbuffer(x + col * 2 + xx, y + r * 2 + yy, color);
             }
         }
     }
