@@ -187,6 +187,82 @@ static void print_number(uint64_t value)
         console_put(buffer[--count]);
 }
 
+static bool parse_process_id(const char* text, uint64_t* value)
+{
+    if (!text || !value)
+        return false;
+
+    while (*text == ' ' || *text == '\\t')
+        ++text;
+
+    if (*text < '0' || *text > '9')
+        return false;
+
+    uint64_t result = 0;
+    while (*text >= '0' && *text <= '9')
+    {
+        const uint64_t digit = static_cast<uint64_t>(*text - '0');
+        if (result > (UINT64_MAX - digit) / 10)
+            return false;
+        result = result * 10 + digit;
+        ++text;
+    }
+
+    while (*text == ' ' || *text == '\\t')
+        ++text;
+
+    if (*text)
+        return false;
+
+    *value = result;
+    return result != 0;
+}
+
+static void execute_process_list()
+{
+    ATL2S::Process::ProcessInfo items[16] = {};
+    const uint64_t count = ATL2S::Process::snapshot(items, 16);
+
+    console_write("PID      STATE     NAME\\n");
+    for (uint64_t i = 0; i < count; ++i)
+    {
+        print_number(items[i].pid);
+        console_write("      ");
+        console_write(items[i].state == 2 ? "RUNNING   " : "RUNNABLE  ");
+        console_write(items[i].name);
+        console_put('\\n');
+    }
+
+    if (!count)
+        console_write("No user processes are running.\\n");
+}
+
+static void execute_process_kill(const char* arguments)
+{
+    uint64_t pid = 0;
+    if (!parse_process_id(arguments, &pid))
+    {
+        console_write("Usage: kill PID\\n");
+        return;
+    }
+
+    const int64_t result = ATL2S::Process::terminate(pid);
+    if (result == 0)
+    {
+        console_write("Termination requested for PID ");
+        print_number(pid);
+        console_write(".\\n");
+    }
+    else if (result == 1)
+    {
+        console_write("Use EXIT to close the current application.\\n");
+    }
+    else
+    {
+        console_write("No such process.\\n");
+    }
+}
+
 /* =========================================================
    SHELL OUTPUT
    ========================================================= */
@@ -1292,6 +1368,8 @@ static void shell_execute(
             "\n"
             "  ./PROGRAM.a2ex          Execute an A2EX program by path\n"
             "  APPNAME                 Run /src/APPNAME/APPNAME.a2ex\n"
+            "  ps                      List running processes\n"
+            "  kill PID                Terminate another process\n"
             "\n"
             "  halt                    Halt the system\n"
             "  reboot                  Reboot the system\n"
@@ -1393,6 +1471,14 @@ static void shell_execute(
                 ATL2S::A2FS::Status::FILE_NOT_FOUND
             );
         }
+    }
+    else if (shell_equal(command, "ps"))
+    {
+        execute_process_list();
+    }
+    else if (shell_starts_with(command, "kill "))
+    {
+        execute_process_kill(command + 5);
     }
     else if (shell_equal(command, "halt"))
     {
