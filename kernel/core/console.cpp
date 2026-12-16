@@ -570,7 +570,7 @@ void console_draw_text(
     uint32_t color
 )
 {
-    if (!text || !fb)
+    if (!text || !fb || x >= W || y >= H)
         return;
 
     const uint32_t origin_x = x;
