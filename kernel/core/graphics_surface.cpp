@@ -364,7 +364,7 @@ namespace ATL2S::Graphics
             dragging_pid = target->pid;
         }
         scene_dirty = true;
-        return target->pid;
+        return target->visible ? target->pid : desktop_pid;
     }
 
     bool configure_window(uint64_t caller_pid, uint64_t target_pid,
