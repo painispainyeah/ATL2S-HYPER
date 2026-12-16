@@ -611,6 +611,20 @@ void arch_syscall_handler(SyscallFrame* frame)
             return;
         }
 
+        // 22: Update the kernel-composited mouse pointer overlay.
+        // RDI=x, RSI=y, RDX=scale (1 or 2), RCX=visible.
+        case 22:
+        {
+            console_set_mouse_cursor(
+                static_cast<uint32_t>(frame->rdi),
+                static_cast<uint32_t>(frame->rsi),
+                static_cast<uint32_t>(frame->rdx),
+                frame->rcx != 0
+            );
+            frame->rax = 0;
+            return;
+        }
+
         default:
         {
             frame->rax = static_cast<uint64_t>(-38);
