@@ -237,15 +237,15 @@ namespace ATL2S::Process
         return current ? current->pid : 0;
     }
 
-    int64_t spawn_user_elf(const uint8_t* image, uint64_t image_size)
+    static int64_t create_process(
+        const uint8_t* image,
+        uint64_t image_size,
+        const char* name
+    )
     {
-        if (!initialized || !current || !image ||
-            !image_size || image_size > MAX_ELF_SIZE ||
-            !Arch::address_space_user_range(
-                &current->address_space,
-                reinterpret_cast<uint64_t>(image),
-                image_size))
-            return -14;
+        if (!initialized || !image || !image_size ||
+            image_size > MAX_ELF_SIZE)
+            return -22;
 
         Process* process = find_free_slot();
         if (!process)
@@ -293,10 +293,31 @@ namespace ATL2S::Process
         process->saved_frame = reinterpret_cast<uint64_t*>(
             Arch::PROCESS_KERNEL_STACK_TOP - sizeof(InterruptFrame)
         );
-        copy_name(process->name, "application");
+        copy_name(process->name, name ? name : "application");
         process->state = State::RUNNABLE;
 
         return static_cast<int64_t>(process->pid);
+    }
+
+    int64_t spawn_kernel_elf(
+        const uint8_t* image,
+        uint64_t image_size,
+        const char* name
+    )
+    {
+        return create_process(image, image_size, name);
+    }
+
+    int64_t spawn_user_elf(const uint8_t* image, uint64_t image_size)
+    {
+        if (!current || !image ||
+            !Arch::address_space_user_range(
+                &current->address_space,
+                reinterpret_cast<uint64_t>(image),
+                image_size))
+            return -14;
+
+        return create_process(image, image_size, "application");
     }
 }
 
@@ -353,8 +374,8 @@ uint64_t* process_exit_from_syscall()
         current = nullptr;
     }
 
-    reap_zombies();
-
+    // The exiting process is still executing on its kernel stack. Reap it
+    // only after the scheduler has switched to a different stack.
     Process* next = next_runnable(nullptr);
     if (next)
     {
