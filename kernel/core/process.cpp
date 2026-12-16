@@ -452,6 +452,14 @@ namespace ATL2S::Process
         process->pid = next_pid++;
         process->saved_frame = nullptr;
         process->name[0] = 0;
+        process->terminal_session = false;
+        process->terminal_owner = current
+            ? (current->terminal_session ? current->pid : current->terminal_owner)
+            : 0;
+        process->output_read = process->output_write = 0;
+        process->output_count = 0;
+        process->input_read = process->input_write = 0;
+        process->input_count = 0;
 
         if (!Arch::address_space_create(&process->address_space))
         {
