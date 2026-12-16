@@ -9,6 +9,21 @@
 
 static constexpr uint64_t USER_BASE = 0x40000000ULL;
 
+// Batched A-Shell drawing ABI. Keep in sync with ashell.cpp.
+struct UserDrawCommand
+{
+    uint32_t type;   // 1 = rectangle, 2 = text
+    uint32_t x;
+    uint32_t y;
+    uint32_t width;
+    uint32_t height;
+    uint32_t color;
+    char text[96];
+};
+
+static constexpr uint64_t MAX_DRAW_COMMANDS = 2048;
+
+
 /*
  * User image: 0x40000000 - 0x41000000 (16 MiB)
  * User stack: 0x41000000 - 0x41040000 (256 KiB)
@@ -451,6 +466,75 @@ void arch_syscall_handler(SyscallFrame* frame)
                 reinterpret_cast<char*>(frame->rsi),
                 frame->rdx
             );
+            return;
+        }
+
+        // 18: Execute a batch of A-Shell drawing commands.
+        // RDI=UserDrawCommand[], RSI=count. Commands are validated before use.
+        case 18:
+        {
+            const uint64_t count = frame->rsi;
+            if (count == 0 || count > MAX_DRAW_COMMANDS ||
+                count > UINT64_MAX / sizeof(UserDrawCommand))
+            {
+                frame->rax = static_cast<uint64_t>(-22);
+                return;
+            }
+
+            const uint64_t bytes = count * sizeof(UserDrawCommand);
+            if (!valid_user_range(frame->rdi, bytes))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+
+            const auto* commands =
+                reinterpret_cast<const UserDrawCommand*>(frame->rdi);
+
+            for (uint64_t i = 0; i < count; ++i)
+            {
+                const UserDrawCommand& command = commands[i];
+
+                if (command.type == 1)
+                {
+                    console_fill_rect(
+                        command.x, command.y,
+                        command.width, command.height,
+                        command.color
+                    );
+                }
+                else if (command.type == 2)
+                {
+                    char label[96];
+                    bool terminated = false;
+                    for (uint64_t j = 0; j < sizeof(label); ++j)
+                    {
+                        label[j] = command.text[j];
+                        if (label[j] == 0)
+                        {
+                            terminated = true;
+                            break;
+                        }
+                    }
+
+                    if (!terminated)
+                    {
+                        frame->rax = static_cast<uint64_t>(-14);
+                        return;
+                    }
+
+                    console_draw_text(
+                        label, command.x, command.y, command.color
+                    );
+                }
+                else
+                {
+                    frame->rax = static_cast<uint64_t>(-22);
+                    return;
+                }
+            }
+
+            frame->rax = count;
             return;
         }
 
