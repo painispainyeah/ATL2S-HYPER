@@ -133,10 +133,14 @@ syscall_exit:
     iretq
 
 1:
-    cli
-2:
-    hlt
-    jmp 2b
+    /* Compatibility for the original synchronous Ring 3 test runner. */
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
+    movq ring3_saved_kernel_rsp(%rip), %rsp
+    ret
 
 .size isr128, .-isr128
 
