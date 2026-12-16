@@ -160,7 +160,7 @@ namespace ATL2S::Arch
             if (!frame)
                 goto failure;
             space->kernel_stack_frames[i] = frame;
-            kernel_table[i] = frame | PAGE_PRESENT | PAGE_WRITABLE;
+            kernel_table[i + 1] = frame | PAGE_PRESENT | PAGE_WRITABLE;
         }
 
         space->initialized = true;
