@@ -10,6 +10,9 @@ namespace ATL2S::Process
 
     // Creates a runnable Ring 3 process from an ELF image in the caller's
     // mapped address space. Returns a positive PID or a negative error.
+    int64_t spawn_kernel_elf(
+        const uint8_t* image, uint64_t image_size, const char* name
+    );
     int64_t spawn_user_elf(const uint8_t* image, uint64_t image_size);
 
     Arch::AddressSpace* current_address_space();
