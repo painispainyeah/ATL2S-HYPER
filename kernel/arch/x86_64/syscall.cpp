@@ -1,5 +1,6 @@
 
 #include <stdint.h>
+#include <stddef.h>
 
 #include "../../core/console.hpp"
 #include "../../../system/shell/shell.hpp"
@@ -80,7 +81,6 @@ static uint8_t take_key(uint64_t pid)
 }
 
 
-#include "atl2s/graphics_surface.hpp"
 #include "../../../drivers/mouse.hpp"
 
 static constexpr uint64_t USER_BASE = 0x40000000ULL;
