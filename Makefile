@@ -103,6 +103,9 @@ $(BUILD)/main.o: kernel/core/main.cpp | $(BUILD)
 $(BUILD)/console.o: kernel/core/console.cpp | $(BUILD)
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
+$(BUILD)/process.o: kernel/core/process.cpp kernel/include/atl2s/process.hpp kernel/include/atl2s/address_space.hpp | $(BUILD)
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
 $(BUILD)/physical_memory.o: kernel/core/physical_memory.cpp kernel/include/atl2s/physical_memory.hpp kernel/include/atl2s/boot_info.hpp | $(BUILD)
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
@@ -177,6 +180,7 @@ $(BUILD)/HYPER.KRN: \
         $(BUILD)/main.o \
         $(BUILD)/console.o \
         $(BUILD)/physical_memory.o \
+        $(BUILD)/process.o \
         $(BUILD)/keyboard.o \
         $(BUILD)/mouse.o \
         $(BUILD)/shell.o \
