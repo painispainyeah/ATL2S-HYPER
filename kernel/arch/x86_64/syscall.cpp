@@ -174,7 +174,10 @@ void arch_syscall_handler(SyscallFrame* frame)
 
             if (key == 3)
             {
-                console_write("\n[ATL2S] Program interrupted.\n");
+                const char interrupted[] = "\n[ATL2S] Program interrupted.\n";
+                if (!ATL2S::Process::write_terminal_output(
+                        interrupted, sizeof(interrupted) - 1))
+                    console_write(interrupted);
 
                 ring3_exit_code = EXIT_CODE_ABORTED;
                 frame->rax = SYSCALL_EXIT_MAGIC;
