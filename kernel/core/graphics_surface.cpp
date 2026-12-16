@@ -9,7 +9,8 @@ namespace ATL2S::Graphics
 {
     static constexpr uint32_t MAX_WIDTH = 1920;
     static constexpr uint32_t MAX_HEIGHT = 1080;
-    static constexpr uint32_t MAX_SURFACES = 16;
+    static constexpr uint32_t MAX_SURFACES = 32;
+    static constexpr uint32_t MAX_PROCESSES = 16;
     static constexpr uint32_t PAGE_SIZE = 4096;
     static constexpr uint32_t MAX_SURFACE_PAGES =
         (MAX_WIDTH * MAX_HEIGHT * 4 + PAGE_SIZE - 1) / PAGE_SIZE;
@@ -19,25 +20,46 @@ namespace ATL2S::Graphics
         uint64_t pid;
         uint64_t pages[MAX_SURFACE_PAGES];
         uint32_t page_count;
-        uint32_t width;
-        uint32_t height;
-        uint32_t x;
-        uint32_t y;
-        uint32_t z;
+        uint32_t width, height;
+        uint32_t x, y, z;
+        uint32_t layer;
+        uint32_t frame_x, frame_y, frame_width, frame_height;
+        char title[24];
         bool visible;
         bool allocated;
     };
 
+    struct ProcessGraphics
+    {
+        uint64_t pid;
+        uint32_t active_layer;
+    };
+
     static Surface surfaces[MAX_SURFACES]{};
+    static ProcessGraphics process_graphics[MAX_PROCESSES]{};
     static uint64_t desktop_pid = 0;
     static uint32_t next_z = 1;
     static uint32_t composite_row[MAX_WIDTH];
 
-    static Surface* find(uint64_t pid)
+    static ProcessGraphics* process_state(uint64_t pid)
     {
-        if (!pid) return nullptr;
+        for (unsigned i = 0; i < MAX_PROCESSES; ++i)
+            if (process_graphics[i].pid == pid) return &process_graphics[i];
+        for (unsigned i = 0; i < MAX_PROCESSES; ++i)
+            if (!process_graphics[i].pid)
+            {
+                process_graphics[i].pid = pid;
+                process_graphics[i].active_layer = 0;
+                return &process_graphics[i];
+            }
+        return nullptr;
+    }
+
+    static Surface* find(uint64_t pid, uint32_t layer)
+    {
         for (unsigned i = 0; i < MAX_SURFACES; ++i)
-            if (surfaces[i].allocated && surfaces[i].pid == pid)
+            if (surfaces[i].allocated && surfaces[i].pid == pid &&
+                surfaces[i].layer == layer)
                 return &surfaces[i];
         return nullptr;
     }
@@ -51,10 +73,11 @@ namespace ATL2S::Graphics
     }
 
     static bool allocate_surface(Surface& surface, uint64_t pid,
-                                 uint32_t width, uint32_t height)
+                                 uint32_t layer, uint32_t width,
+                                 uint32_t height)
     {
         if (!pid || !width || !height || width > MAX_WIDTH ||
-            height > MAX_HEIGHT)
+            height > MAX_HEIGHT || layer > 1)
             return false;
 
         const uint64_t bytes = static_cast<uint64_t>(width) * height * 4;
@@ -64,11 +87,9 @@ namespace ATL2S::Graphics
 
         surface = {};
         surface.pid = pid;
+        surface.layer = layer;
         surface.width = width;
         surface.height = height;
-        surface.x = 0;
-        surface.y = 0;
-        surface.z = 0;
         surface.visible = true;
 
         for (uint32_t i = 0; i < pages; ++i)
@@ -85,14 +106,15 @@ namespace ATL2S::Graphics
         }
 
         surface.allocated = true;
-        if (!desktop_pid)
-            desktop_pid = pid;
+        if (!desktop_pid) desktop_pid = pid;
         return true;
     }
 
-    static Surface* ensure(uint64_t pid)
+    static Surface* ensure_layer(uint64_t pid, uint32_t layer)
     {
-        if (Surface* existing = find(pid)) return existing;
+        if (!pid || layer > 1) return nullptr;
+        if (Surface* existing = find(pid, layer)) return existing;
+
         Surface* slot = nullptr;
         for (unsigned i = 0; i < MAX_SURFACES; ++i)
             if (!surfaces[i].allocated) { slot = &surfaces[i]; break; }
@@ -102,8 +124,15 @@ namespace ATL2S::Graphics
         uint32_t h = console_get_height();
         if (!w || w > MAX_WIDTH) w = MAX_WIDTH;
         if (!h || h > MAX_HEIGHT) h = MAX_HEIGHT;
-        if (!allocate_surface(*slot, pid, w, h)) return nullptr;
+        if (!allocate_surface(*slot, pid, layer, w, h)) return nullptr;
         return slot;
+    }
+
+    static Surface* ensure(uint64_t pid)
+    {
+        ProcessGraphics* state = process_state(pid);
+        if (!state) return nullptr;
+        return ensure_layer(pid, state->active_layer);
     }
 
     static void set_pixel(Surface& surface, uint32_t x, uint32_t y,
@@ -112,7 +141,7 @@ namespace ATL2S::Graphics
         if (x >= surface.width || y >= surface.height) return;
         uint32_t* pixel = pixel_pointer(
             surface, static_cast<uint64_t>(y) * surface.width + x);
-        if (pixel) *pixel = color & 0x00FFFFFFu;
+        if (pixel) *pixel = 0xFF000000u | (color & 0x00FFFFFFu);
     }
 
     bool fill_rect(uint64_t pid, uint32_t x, uint32_t y,
@@ -203,57 +232,116 @@ namespace ATL2S::Graphics
         return true;
     }
 
+    bool set_layer(uint64_t pid, uint32_t layer)
+    {
+        if (layer > 1) return false;
+        ProcessGraphics* state = process_state(pid);
+        if (!state) return false;
+        state->active_layer = layer;
+        return ensure_layer(pid, layer) != nullptr;
+    }
+
+    void clear_layer(uint64_t pid, uint32_t layer)
+    {
+        Surface* surface = ensure_layer(pid, layer);
+        if (!surface) return;
+        for (uint64_t i = 0; i < static_cast<uint64_t>(surface->width) *
+                                  surface->height; ++i)
+        {
+            uint32_t* pixel = pixel_pointer(*surface, i);
+            if (pixel) *pixel = 0;
+        }
+    }
+
     bool configure_window(uint64_t caller_pid, uint64_t target_pid,
                           const WindowConfig& config)
     {
         if (!caller_pid || caller_pid != desktop_pid || !target_pid ||
             config.width == 0 || config.height == 0 ||
-            config.width > MAX_WIDTH || config.height > MAX_HEIGHT)
+            config.width > MAX_WIDTH || config.height > MAX_HEIGHT ||
+            config.frame_width < config.width ||
+            config.frame_height < config.height)
             return false;
 
-        Surface* surface = find(target_pid);
+        Surface* surface = find(target_pid, 0);
         if (!surface)
         {
             for (unsigned i = 0; i < MAX_SURFACES; ++i)
                 if (!surfaces[i].allocated) { surface = &surfaces[i]; break; }
-            if (!surface || !allocate_surface(*surface, target_pid,
+            if (!surface || !allocate_surface(*surface, target_pid, 0,
                                                config.width, config.height))
                 return false;
         }
         else if (surface->width != config.width ||
                  surface->height != config.height)
         {
-            destroy(target_pid);
-            surface = nullptr;
-            for (unsigned i = 0; i < MAX_SURFACES; ++i)
-                if (!surfaces[i].allocated) { surface = &surfaces[i]; break; }
-            if (!surface || !allocate_surface(*surface, target_pid,
-                                               config.width, config.height))
+            for (uint32_t i = 0; i < surface->page_count; ++i)
+                ATL2S::Memory::release_page(surface->pages[i]);
+            *surface = {};
+            if (!allocate_surface(*surface, target_pid, 0,
+                                  config.width, config.height))
                 return false;
         }
 
         surface->x = config.x;
         surface->y = config.y;
+        surface->frame_x = config.frame_x;
+        surface->frame_y = config.frame_y;
+        surface->frame_width = config.frame_width;
+        surface->frame_height = config.frame_height;
         surface->z = config.z ? config.z : next_z++;
         surface->visible = config.visible != 0;
+        for (unsigned i = 0; i < sizeof(surface->title); ++i)
+            surface->title[i] = config.title[i];
+        surface->title[sizeof(surface->title) - 1] = 0;
         return true;
+    }
+
+    static void draw_window_frame(const Surface& surface, bool active)
+    {
+        const uint32_t x = surface.frame_x;
+        const uint32_t y = surface.frame_y;
+        const uint32_t w = surface.frame_width;
+        const uint32_t h = surface.frame_height;
+        if (!w || !h) return;
+
+        console_fill_rect(x, y, w, 3, 0xFFFFFF);
+        console_fill_rect(x, y, 3, h, 0xFFFFFF);
+        console_fill_rect(x + 3, y + 3, w - 6, 22,
+                          active ? 0x0A246A : 0x808080);
+        console_fill_rect(x + w - 3, y, 3, h, 0x404040);
+        console_fill_rect(x, y + h - 3, w, 3, 0x404040);
+
+        console_draw_text(surface.title, x + 10, y + 9, 0xFFFFFF);
+
+        const uint32_t bx = x + w - 23;
+        const uint32_t by = y + 6;
+        console_fill_rect(bx, by, 16, 15, 0xC0C0C0);
+        console_fill_rect(bx, by, 16, 2, 0xFFFFFF);
+        console_fill_rect(bx, by, 2, 15, 0xFFFFFF);
+        console_fill_rect(bx + 14, by, 2, 15, 0x404040);
+        console_fill_rect(bx, by + 13, 16, 2, 0x404040);
+        console_fill_rect(bx + 5, by + 5, 6, 2, 0x000000);
+        console_fill_rect(bx + 5, by + 8, 6, 2, 0x000000);
     }
 
     void present(uint64_t current_pid)
     {
-        Surface* current = ensure(current_pid);
+        Surface* current = ensure_layer(current_pid, 0);
         if (current && current_pid == desktop_pid)
         {
             current->x = 0;
             current->y = 0;
             current->z = 0;
             current->visible = true;
+            ensure_layer(current_pid, 1);
         }
 
         Surface* ordered[MAX_SURFACES]{};
         unsigned count = 0;
         for (unsigned i = 0; i < MAX_SURFACES; ++i)
-            if (surfaces[i].allocated && surfaces[i].visible)
+            if (surfaces[i].allocated && surfaces[i].visible &&
+                surfaces[i].layer == 0)
                 ordered[count++] = &surfaces[i];
 
         for (unsigned i = 0; i < count; ++i)
@@ -264,6 +352,11 @@ namespace ATL2S::Graphics
                     ordered[i] = ordered[j];
                     ordered[j] = swap;
                 }
+
+        uint32_t highest_z = 0;
+        for (unsigned i = 0; i < count; ++i)
+            if (ordered[i]->pid != desktop_pid && ordered[i]->z > highest_z)
+                highest_z = ordered[i]->z;
 
         for (unsigned s = 0; s < count; ++s)
         {
@@ -289,17 +382,48 @@ namespace ATL2S::Graphics
                 console_blit_row(surface.x, surface.y + row,
                                  draw_width, composite_row);
             }
+
+            if (surface.pid != desktop_pid)
+                draw_window_frame(surface, surface.z == highest_z);
         }
+
+        Surface* overlay = find(desktop_pid, 1);
+        if (overlay && overlay->visible)
+        {
+            const uint32_t draw_width =
+                overlay->width < console_get_width()
+                    ? overlay->width : console_get_width();
+            const uint32_t draw_height =
+                overlay->height < console_get_height()
+                    ? overlay->height : console_get_height();
+            for (uint32_t row = 0; row < draw_height; ++row)
+            {
+                for (uint32_t col = 0; col < draw_width; ++col)
+                {
+                    uint32_t* p = pixel_pointer(
+                        *overlay, static_cast<uint64_t>(row) * overlay->width + col);
+                    composite_row[col] = p ? *p : 0;
+                }
+                console_blit_row(0, row, draw_width, composite_row);
+            }
+        }
+
         console_present();
     }
 
     void destroy(uint64_t pid)
     {
-        Surface* surface = find(pid);
-        if (!surface) return;
-        for (uint32_t i = 0; i < surface->page_count; ++i)
-            ATL2S::Memory::release_page(surface->pages[i]);
-        *surface = {};
+        for (unsigned i = 0; i < MAX_SURFACES; ++i)
+        {
+            Surface& surface = surfaces[i];
+            if (!surface.allocated || surface.pid != pid) continue;
+            for (uint32_t j = 0; j < surface.page_count; ++j)
+                ATL2S::Memory::release_page(surface.pages[j]);
+            surface = {};
+        }
+        for (unsigned i = 0; i < MAX_PROCESSES; ++i)
+            if (process_graphics[i].pid == pid)
+                process_graphics[i] = {};
         if (desktop_pid == pid) desktop_pid = 0;
     }
 
