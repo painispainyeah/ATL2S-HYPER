@@ -10,5 +10,6 @@
 #define ATL2S_KEY_DELETE   0x86
 
 char keyboard_getchar();
+char keyboard_pollchar();
 
 #endif
