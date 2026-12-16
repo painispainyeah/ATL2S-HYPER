@@ -25,6 +25,7 @@ namespace ATL2S::Process
 
     Arch::AddressSpace* current_address_space();
     uint64_t current_pid();
+    bool is_desktop_shell();
     uint64_t snapshot(ProcessInfo* output, uint64_t capacity);
     int64_t terminate(uint64_t pid);
 }
