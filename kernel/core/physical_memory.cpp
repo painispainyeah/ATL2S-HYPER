@@ -130,7 +130,7 @@ namespace ATL2S::Memory
         // and kernel-stack mappings in its address space.
         const uint64_t reserved_ranges[][2] = {
             {0x40000000ULL, 0x42000000ULL},
-            {0x50000000ULL, 0x50004000ULL}
+            {0x50000000ULL, 0x50005000ULL}
         };
         for (unsigned range = 0; range < 2; ++range)
         {
