@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - process-multitasking
+      - desktop-compositor
   pull_request:
     branches:
       - main
