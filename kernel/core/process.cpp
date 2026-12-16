@@ -56,7 +56,7 @@ namespace ATL2S::Process
     static bool initialized = false;
     static bool started = false;
 
-    extern "C" uint64_t process_next_cr3 = 0;
+    extern "C" { uint64_t process_next_cr3 = 0; }
 
     static inline uint8_t inb(uint16_t port)
     {
