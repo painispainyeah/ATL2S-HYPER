@@ -18,7 +18,9 @@ namespace ATL2S::Graphics
     bool set_layer(uint64_t pid, uint32_t layer);
     void clear_layer(uint64_t pid, uint32_t layer);
     bool register_desktop(uint64_t pid);
-    uint64_t pointer_event(uint32_t x, uint32_t y, uint8_t buttons,\n                           uint8_t previous_buttons, int32_t dx, int32_t dy);\n    bool configure_window(uint64_t caller_pid, uint64_t target_pid,
+    uint64_t pointer_event(uint32_t x, uint32_t y, uint8_t buttons,
+                           uint8_t previous_buttons, int32_t dx, int32_t dy);
+    bool configure_window(uint64_t caller_pid, uint64_t target_pid,
                           const WindowConfig& config);
     void present(uint64_t current_pid);
     void destroy(uint64_t pid);
