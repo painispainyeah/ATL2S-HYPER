@@ -1,0 +1,368 @@
+#include <stdint.h>
+#include <stddef.h>
+
+#include "atl2s/process.hpp"
+#include "atl2s/physical_memory.hpp"
+#include "atl2s/arch.hpp"
+#include "../../core/console.hpp"
+
+namespace ATL2S::Arch
+{
+    uint64_t kernel_stack_top();
+    void set_kernel_stack(uint64_t stack_top);
+}
+
+namespace ATL2S::Process
+{
+    enum class State : uint8_t
+    {
+        FREE,
+        RUNNABLE,
+        RUNNING,
+        ZOMBIE
+    };
+
+    struct InterruptFrame
+    {
+        uint64_t r15, r14, r13, r12;
+        uint64_t r11, r10, r9, r8;
+        uint64_t rdi, rsi, rbp, rdx;
+        uint64_t rcx, rbx, rax;
+        uint64_t vector, error;
+        uint64_t rip, cs, rflags, rsp, ss;
+    };
+
+    struct Process
+    {
+        uint64_t pid;
+        State state;
+        uint64_t* saved_frame;
+        Arch::AddressSpace address_space;
+        char name[24];
+    };
+
+    static constexpr unsigned MAX_PROCESSES = 16;
+    static constexpr uint64_t MAX_ELF_SIZE = 16ULL * 1024 * 1024;
+
+    static Process processes[MAX_PROCESSES];
+    static Process* current = nullptr;
+    static uint64_t next_pid = 1;
+    static uint64_t kernel_cr3 = 0;
+    static uint64_t* idle_saved_frame = nullptr;
+    static bool initialized = false;
+    static bool started = false;
+
+    extern "C" uint64_t process_next_cr3 = 0;
+
+    static inline uint8_t inb(uint16_t port)
+    {
+        uint8_t value;
+        __asm__ __volatile__("inb %1, %0" : "=a"(value) : "Nd"(port));
+        return value;
+    }
+
+    static inline void outb(uint16_t port, uint8_t value)
+    {
+        __asm__ __volatile__("outb %0, %1" : : "a"(value), "Nd"(port));
+    }
+
+    static inline void io_wait()
+    {
+        outb(0x80, 0);
+    }
+
+    static uint64_t read_cr3()
+    {
+        uint64_t value;
+        __asm__ __volatile__("mov %%cr3, %0" : "=r"(value));
+        return value;
+    }
+
+    static void remap_pic()
+    {
+        const uint8_t master_mask = inb(0x21);
+        const uint8_t slave_mask = inb(0xA1);
+
+        outb(0x20, 0x11); io_wait();
+        outb(0xA0, 0x11); io_wait();
+        outb(0x21, 0x20); io_wait();
+        outb(0xA1, 0x28); io_wait();
+        outb(0x21, 0x04); io_wait();
+        outb(0xA1, 0x02); io_wait();
+        outb(0x21, 0x01); io_wait();
+        outb(0xA1, 0x01); io_wait();
+
+        (void)master_mask;
+        (void)slave_mask;
+        // HYPER polls keyboard and mouse in software at present. Only the
+        // PIT IRQ is enabled until device IRQ handlers are installed.
+        outb(0x21, 0xFE);
+        outb(0xA1, 0xFF);
+    }
+
+    static void initialize_pit(uint32_t frequency)
+    {
+        if (frequency < 19)
+            frequency = 19;
+        if (frequency > 1000)
+            frequency = 1000;
+
+        const uint32_t divisor = 1193182u / frequency;
+        outb(0x43, 0x36);
+        outb(0x40, static_cast<uint8_t>(divisor & 0xFF));
+        outb(0x40, static_cast<uint8_t>((divisor >> 8) & 0xFF));
+    }
+
+    static void send_timer_eoi()
+    {
+        outb(0x20, 0x20);
+    }
+
+    static void copy_name(char* destination, const char* source)
+    {
+        unsigned i = 0;
+        while (source && source[i] && i + 1 < 24)
+        {
+            destination[i] = source[i];
+            ++i;
+        }
+        destination[i] = 0;
+    }
+
+    static Process* find_free_slot()
+    {
+        for (unsigned i = 0; i < MAX_PROCESSES; ++i)
+            if (processes[i].state == State::FREE)
+                return &processes[i];
+        return nullptr;
+    }
+
+    static Process* next_runnable(Process* after)
+    {
+        unsigned start = 0;
+        if (after)
+        {
+            const ptrdiff_t index = after - processes;
+            if (index >= 0 && index < MAX_PROCESSES)
+                start = (static_cast<unsigned>(index) + 1) % MAX_PROCESSES;
+        }
+
+        for (unsigned offset = 0; offset < MAX_PROCESSES; ++offset)
+        {
+            Process& candidate = processes[(start + offset) % MAX_PROCESSES];
+            if (candidate.state == State::RUNNABLE)
+                return &candidate;
+        }
+        return nullptr;
+    }
+
+    static void reap_zombies()
+    {
+        for (unsigned i = 0; i < MAX_PROCESSES; ++i)
+        {
+            Process& process = processes[i];
+            if (process.state != State::ZOMBIE || &process == current)
+                continue;
+
+            Arch::address_space_destroy(&process.address_space);
+            process.pid = 0;
+            process.saved_frame = nullptr;
+            process.name[0] = 0;
+            process.state = State::FREE;
+        }
+    }
+
+    static uint64_t* prepare_idle_frame()
+    {
+        // The kernel's original boot stack is the idle context. Its first
+        // timer interrupt records the real frame; no synthetic return frame
+        // is needed or fabricated here.
+        return idle_saved_frame;
+    }
+
+    static void activate_process(Process* process)
+    {
+        current = process;
+        if (process)
+        {
+            process->state = State::RUNNING;
+            process_next_cr3 =
+                Arch::address_space_cr3(&process->address_space);
+            Arch::set_kernel_stack(Arch::PROCESS_KERNEL_STACK_TOP);
+        }
+        else
+        {
+            process_next_cr3 = kernel_cr3;
+            Arch::set_kernel_stack(Arch::kernel_stack_top());
+        }
+    }
+
+    bool initialize_scheduler()
+    {
+        if (initialized)
+            return true;
+
+        kernel_cr3 = read_cr3();
+        process_next_cr3 = kernel_cr3;
+
+        for (unsigned i = 0; i < MAX_PROCESSES; ++i)
+        {
+            processes[i].pid = 0;
+            processes[i].state = State::FREE;
+            processes[i].saved_frame = nullptr;
+            processes[i].name[0] = 0;
+        }
+
+        remap_pic();
+        initialize_pit(100);
+        initialized = true;
+        return true;
+    }
+
+    void start_scheduler()
+    {
+        if (!initialized || started)
+            return;
+        started = true;
+        __asm__ __volatile__("sti" ::: "memory");
+    }
+
+    Arch::AddressSpace* current_address_space()
+    {
+        return current ? &current->address_space : nullptr;
+    }
+
+    uint64_t current_pid()
+    {
+        return current ? current->pid : 0;
+    }
+
+    int64_t spawn_user_elf(const uint8_t* image, uint64_t image_size)
+    {
+        if (!initialized || !current || !image ||
+            !image_size || image_size > MAX_ELF_SIZE ||
+            !Arch::address_space_user_range(
+                &current->address_space,
+                reinterpret_cast<uint64_t>(image),
+                image_size))
+            return -14;
+
+        Process* process = find_free_slot();
+        if (!process)
+            return -11;
+
+        process->state = State::ZOMBIE;
+        process->pid = next_pid++;
+        process->saved_frame = nullptr;
+        process->name[0] = 0;
+
+        if (!Arch::address_space_create(&process->address_space))
+        {
+            process->state = State::FREE;
+            process->pid = 0;
+            return -12;
+        }
+
+        if (!Arch::address_space_load_elf(
+                &process->address_space, image, image_size))
+        {
+            Arch::address_space_destroy(&process->address_space);
+            process->state = State::FREE;
+            process->pid = 0;
+            return -8;
+        }
+
+        const uint64_t frame_physical =
+            process->address_space.kernel_stack_frames[
+                Arch::PROCESS_KERNEL_STACK_PAGE_COUNT - 1
+            ] + 4096 - sizeof(InterruptFrame);
+
+        auto* initial = reinterpret_cast<InterruptFrame*>(frame_physical);
+        uint64_t* words = reinterpret_cast<uint64_t*>(initial);
+        for (unsigned i = 0; i < sizeof(InterruptFrame) / sizeof(uint64_t); ++i)
+            words[i] = 0;
+
+        initial->vector = 32;
+        initial->error = 0;
+        initial->rip = process->address_space.entry;
+        initial->cs = 0x23;
+        initial->rflags = 0x202;
+        initial->rsp = Arch::USER_STACK_TOP;
+        initial->ss = 0x1B;
+
+        process->saved_frame = reinterpret_cast<uint64_t*>(
+            Arch::PROCESS_KERNEL_STACK_TOP - sizeof(InterruptFrame)
+        );
+        copy_name(process->name, "application");
+        process->state = State::RUNNABLE;
+
+        return static_cast<int64_t>(process->pid);
+    }
+}
+
+extern "C"
+uint64_t* process_timer_interrupt(uint64_t* raw_frame)
+{
+    using namespace ATL2S::Process;
+    auto* frame = reinterpret_cast<InterruptFrame*>(raw_frame);
+
+    send_timer_eoi();
+
+    if (!frame)
+        return raw_frame;
+
+    // A timer interrupt from Ring 0 is the idle/kernel context. Preserve it
+    // so the scheduler can return to it after the final process exits.
+    if ((frame->cs & 3ULL) == 0 && !current)
+        idle_saved_frame = raw_frame;
+    else if ((frame->cs & 3ULL) == 3 && current)
+    {
+        current->saved_frame = raw_frame;
+        if (current->state == State::RUNNING)
+            current->state = State::RUNNABLE;
+    }
+
+    reap_zombies();
+
+    Process* next = next_runnable(current);
+    if (next)
+    {
+        activate_process(next);
+        return next->saved_frame;
+    }
+
+    if (current && current->state == State::RUNNABLE)
+    {
+        activate_process(current);
+        return current->saved_frame;
+    }
+
+    activate_process(nullptr);
+    uint64_t* idle = prepare_idle_frame();
+    return idle ? idle : raw_frame;
+}
+
+extern "C"
+uint64_t* process_exit_from_syscall()
+{
+    using namespace ATL2S::Process;
+
+    if (current)
+    {
+        current->state = State::ZOMBIE;
+        current = nullptr;
+    }
+
+    reap_zombies();
+
+    Process* next = next_runnable(nullptr);
+    if (next)
+    {
+        activate_process(next);
+        return next->saved_frame;
+    }
+
+    activate_process(nullptr);
+    uint64_t* idle = prepare_idle_frame();
+    return idle;
+}
