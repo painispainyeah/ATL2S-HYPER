@@ -26,6 +26,9 @@ struct RoutedInputQueue
 static RoutedInputQueue input_queues[INPUT_QUEUE_COUNT]{};
 static uint64_t desktop_input_pid = 0;
 static uint64_t focused_input_pid = 0;
+static int32_t pointer_x = 0;
+static int32_t pointer_y = 0;
+static uint8_t previous_mouse_buttons = 0;
 
 static RoutedInputQueue* input_queue(uint64_t pid)
 {
