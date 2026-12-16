@@ -6,6 +6,10 @@
 #include "atl2s/arch.hpp"
 #include "../../core/console.hpp"
 
+extern "C" [[noreturn]] void arch_exception_handler(
+    uint64_t, uint64_t, uint64_t, uint64_t, uint64_t
+);
+
 namespace ATL2S::Arch
 {
     uint64_t kernel_stack_top();
@@ -396,10 +400,6 @@ uint64_t* process_exception_interrupt(uint64_t* raw_frame)
     using namespace ATL2S::Process;
     auto* frame = reinterpret_cast<InterruptFrame*>(raw_frame);
 
-    extern void arch_exception_handler(
-        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t
-    );
-
     if (!frame || (frame->cs & 3ULL) != 3ULL || !current)
     {
         if (frame)
@@ -411,7 +411,7 @@ uint64_t* process_exception_interrupt(uint64_t* raw_frame)
             __asm__ __volatile__("cli; hlt");
     }
 
-    console_write("[PROCESS] User application faulted; terminating it.\\n");
+    console_write("[PROCESS] User application faulted; terminating it.\n");
     current->state = State::ZOMBIE;
     current = nullptr;
 
