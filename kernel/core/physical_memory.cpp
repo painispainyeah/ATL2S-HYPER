@@ -125,6 +125,21 @@ namespace ATL2S::Memory
                 set_used(page);
         }
 
+        // These physical ranges are deliberately not allocated because
+        // each process replaces their identity mappings with private user
+        // and kernel-stack mappings in its address space.
+        const uint64_t reserved_ranges[][2] = {
+            {0x40000000ULL, 0x42000000ULL},
+            {0x50000000ULL, 0x50004000ULL}
+        };
+        for (unsigned range = 0; range < 2; ++range)
+        {
+            const uint64_t first = reserved_ranges[range][0] / PAGE_SIZE;
+            const uint64_t last = reserved_ranges[range][1] / PAGE_SIZE;
+            for (uint64_t page = first; page < last; ++page)
+                set_used(page);
+        }
+
         allocation_hint = RESERVED_LOW_MEMORY / PAGE_SIZE;
         ready = free_count != 0;
         irq_restore(flags);
