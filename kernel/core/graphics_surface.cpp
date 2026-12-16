@@ -40,6 +40,7 @@ namespace ATL2S::Graphics
     static uint64_t desktop_pid = 0;
     static uint32_t next_z = 1;
     static uint32_t composite_row[MAX_WIDTH];
+    static bool scene_dirty = true;
 
     static ProcessGraphics* process_state(uint64_t pid)
     {
@@ -123,6 +124,7 @@ namespace ATL2S::Graphics
         }
 
         surface.allocated = true;
+        scene_dirty = true;
         if (!desktop_pid) desktop_pid = pid;
         return true;
     }
@@ -177,6 +179,7 @@ namespace ATL2S::Graphics
         for (uint32_t py = y; py < bottom; ++py)
             for (uint32_t px = x; px < right; ++px)
                 set_pixel(*surface, px, py, color);
+        scene_dirty = true;
         return true;
     }
 
@@ -230,6 +233,7 @@ namespace ATL2S::Graphics
         Surface* surface = ensure(pid);
         if (!surface || !value) return false;
         const uint32_t origin = x;
+        if (*value) scene_dirty = true;
         while (*value && y < surface->height)
         {
             const char c = *value++;
@@ -268,6 +272,7 @@ namespace ATL2S::Graphics
             uint32_t* pixel = pixel_pointer(*surface, i);
             if (pixel) *pixel = 0;
         }
+        scene_dirty = true;
     }
 
     bool configure_window(uint64_t caller_pid, uint64_t target_pid,
@@ -311,6 +316,7 @@ namespace ATL2S::Graphics
         for (unsigned i = 0; i < sizeof(surface->title); ++i)
             surface->title[i] = config.title[i];
         surface->title[sizeof(surface->title) - 1] = 0;
+        scene_dirty = true;
         return true;
     }
 
@@ -371,6 +377,12 @@ namespace ATL2S::Graphics
             current->z = 0;
             current->visible = true;
             ensure_layer(current_pid, 1);
+        }
+
+        if (!scene_dirty)
+        {
+            console_present();
+            return;
         }
 
         Surface* ordered[MAX_SURFACES]{};
@@ -445,6 +457,7 @@ namespace ATL2S::Graphics
         }
 
         console_present();
+        scene_dirty = false;
     }
 
     void destroy(uint64_t pid)
@@ -461,6 +474,7 @@ namespace ATL2S::Graphics
             if (process_graphics[i].pid == pid)
                 process_graphics[i].pid = 0, process_graphics[i].active_layer = 0;
         if (desktop_pid == pid) desktop_pid = 0;
+        scene_dirty = true;
     }
 
     uint32_t width(uint64_t pid)
