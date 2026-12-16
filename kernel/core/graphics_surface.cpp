@@ -55,6 +55,23 @@ namespace ATL2S::Graphics
         return nullptr;
     }
 
+    static void reset_surface(Surface& surface)
+    {
+        surface.pid = 0;
+        for (unsigned i = 0; i < MAX_SURFACE_PAGES; ++i)
+            surface.pages[i] = 0;
+        surface.page_count = 0;
+        surface.width = surface.height = 0;
+        surface.x = surface.y = surface.z = 0;
+        surface.layer = 0;
+        surface.frame_x = surface.frame_y = 0;
+        surface.frame_width = surface.frame_height = 0;
+        for (unsigned i = 0; i < sizeof(surface.title); ++i)
+            surface.title[i] = 0;
+        surface.visible = false;
+        surface.allocated = false;
+    }
+
     static Surface* find(uint64_t pid, uint32_t layer)
     {
         for (unsigned i = 0; i < MAX_SURFACES; ++i)
@@ -85,7 +102,7 @@ namespace ATL2S::Graphics
             (bytes + PAGE_SIZE - 1) / PAGE_SIZE);
         if (!pages || pages > MAX_SURFACE_PAGES) return false;
 
-        surface = {};
+        reset_surface(surface);
         surface.pid = pid;
         surface.layer = layer;
         surface.width = width;
@@ -99,7 +116,7 @@ namespace ATL2S::Graphics
             {
                 for (uint32_t j = 0; j < i; ++j)
                     ATL2S::Memory::release_page(surface.pages[j]);
-                surface = {};
+                reset_surface(surface);
                 return false;
             }
             ++surface.page_count;
@@ -277,7 +294,7 @@ namespace ATL2S::Graphics
         {
             for (uint32_t i = 0; i < surface->page_count; ++i)
                 ATL2S::Memory::release_page(surface->pages[i]);
-            *surface = {};
+            reset_surface(*surface);
             if (!allocate_surface(*surface, target_pid, 0,
                                   config.width, config.height))
                 return false;
@@ -438,11 +455,11 @@ namespace ATL2S::Graphics
             if (!surface.allocated || surface.pid != pid) continue;
             for (uint32_t j = 0; j < surface.page_count; ++j)
                 ATL2S::Memory::release_page(surface.pages[j]);
-            surface = {};
+            reset_surface(surface);
         }
         for (unsigned i = 0; i < MAX_PROCESSES; ++i)
             if (process_graphics[i].pid == pid)
-                process_graphics[i] = {};
+                process_graphics[i].pid = 0, process_graphics[i].active_layer = 0;
         if (desktop_pid == pid) desktop_pid = 0;
     }
 
