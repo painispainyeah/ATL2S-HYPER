@@ -798,9 +798,22 @@ void arch_syscall_handler(SyscallFrame* frame)
         // RDI=x, RSI=y, RDX=scale (1 or 2), RCX=visible.
         case 22:
         {
+            // Keep the compositor's hit-test pointer synchronized with the
+            // desktop's visible pointer. Without this, the cursor could be
+            // drawn at the center of the screen while window hit-testing
+            // still used the kernel pointer's initial (0, 0) position.
+            pointer_x = static_cast<int32_t>(frame->rdi);
+            pointer_y = static_cast<int32_t>(frame->rsi);
+            if (pointer_x < 0) pointer_x = 0;
+            if (pointer_y < 0) pointer_y = 0;
+            const int32_t max_x = static_cast<int32_t>(console_get_width());
+            const int32_t max_y = static_cast<int32_t>(console_get_height());
+            if (max_x > 0 && pointer_x >= max_x) pointer_x = max_x - 1;
+            if (max_y > 0 && pointer_y >= max_y) pointer_y = max_y - 1;
+
             console_set_mouse_cursor(
-                static_cast<uint32_t>(frame->rdi),
-                static_cast<uint32_t>(frame->rsi),
+                static_cast<uint32_t>(pointer_x),
+                static_cast<uint32_t>(pointer_y),
                 static_cast<uint32_t>(frame->rdx),
                 frame->rcx != 0
             );
@@ -868,6 +881,12 @@ void arch_syscall_handler(SyscallFrame* frame)
             }
             desktop_input_pid = pid;
             focused_input_pid = pid;
+            // A-Shell initializes its pointer at the display center. Start
+            // kernel hit-testing at the same coordinates so title-bar buttons
+            // and window dragging work before the first mouse movement.
+            pointer_x = static_cast<int32_t>(console_get_width() / 2);
+            pointer_y = static_cast<int32_t>(console_get_height() / 2);
+            previous_mouse_buttons = 0;
             frame->rax = 0;
             return;
         }
