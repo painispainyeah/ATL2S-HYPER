@@ -190,9 +190,13 @@ namespace ATL2S::Graphics
                 ? (display_width - frame_width) / 2 + cascade : 0;
             uint32_t frame_y = display_height > frame_height
                 ? (display_height - frame_height) / 2 + cascade : 0;
-            if (frame_x + frame_width > display_width)
+            if (frame_width >= display_width)
+                frame_x = 0;
+            else if (frame_x + frame_width > display_width)
                 frame_x = display_width - frame_width;
-            if (frame_y + frame_height > display_height)
+            if (frame_height >= display_height)
+                frame_y = 0;
+            else if (frame_y + frame_height > display_height)
                 frame_y = display_height - frame_height;
 
             slot->x = frame_x + 3;
