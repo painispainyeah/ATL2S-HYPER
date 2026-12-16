@@ -21,19 +21,21 @@ static constexpr uint64_t USER_BASE = 0x40000000;
 
 /*
  * User executable:
- *   512 pages = 2 MiB
+ *   8 page tables * 512 pages = 4096 pages = 16 MiB
  *
  * User stack:
- *   16 pages = 64 KiB
+ *   64 pages = 256 KiB
  *
- * The executable occupies the first 2 MiB.
- * The stack occupies the following 64 KiB.
+ * The executable occupies the first 16 MiB.
+ * The stack occupies the following 256 KiB.
  */
-static constexpr uint64_t USER_PAGE_COUNT = 512;
+static constexpr uint64_t USER_PAGE_TABLE_COUNT = 8;
+static constexpr uint64_t USER_PAGE_COUNT =
+    USER_PAGE_TABLE_COUNT * 512;
 static constexpr uint64_t USER_SIZE =
     USER_PAGE_COUNT * PAGE_SIZE;
 
-static constexpr uint64_t USER_STACK_PAGE_COUNT = 16;
+static constexpr uint64_t USER_STACK_PAGE_COUNT = 64;
 static constexpr uint64_t USER_STACK_SIZE =
     USER_STACK_PAGE_COUNT * PAGE_SIZE;
 
@@ -52,7 +54,7 @@ alignas(4096) static uint64_t pml4[512];
 alignas(4096) static uint64_t pdpt[512];
 alignas(4096) static uint64_t page_directories[4][512];
 
-alignas(4096) static uint64_t user_page_table[512];
+alignas(4096) static uint64_t user_page_tables[USER_PAGE_TABLE_COUNT][512];
 alignas(4096) static uint64_t user_stack_page_table[512];
 
 alignas(4096) static uint8_t user_memory[USER_SIZE];
@@ -165,8 +167,8 @@ static bool initialize_page_tables(const A2BootInfo* boot)
             reinterpret_cast<uint64_t>(page_directories),
             sizeof(page_directories)) ||
         !below_four_gb(
-            reinterpret_cast<uint64_t>(user_page_table),
-            sizeof(user_page_table)) ||
+            reinterpret_cast<uint64_t>(user_page_tables),
+            sizeof(user_page_tables)) ||
         !below_four_gb(
             reinterpret_cast<uint64_t>(user_stack_page_table),
             sizeof(user_stack_page_table)) ||
@@ -198,8 +200,13 @@ static bool initialize_page_tables(const A2BootInfo* boot)
     {
         pml4[i] = 0;
         pdpt[i] = 0;
-        user_page_table[i] = 0;
         user_stack_page_table[i] = 0;
+    }
+
+    for (unsigned table = 0; table < USER_PAGE_TABLE_COUNT; ++table)
+    {
+        for (unsigned i = 0; i < 512; ++i)
+            user_page_tables[table][i] = 0;
     }
 
     for (unsigned d = 0; d < 4; ++d)
@@ -239,72 +246,56 @@ static bool initialize_page_tables(const A2BootInfo* boot)
     }
 
     /*
-     * The user image begins at 0x40000000.
-     *
-     * This replaces the 2 MiB huge-page mapping at
-     * page_directories[1][0] with a 4 KiB page table.
+     * The user image begins at 0x40000000 and occupies
+     * eight consecutive 2 MiB page-directory regions.
      */
-
     pdpt[1] |= PAGE_USER;
 
-    page_directories[1][0] =
-        reinterpret_cast<uint64_t>(user_page_table) |
-        PAGE_PRESENT |
-        PAGE_WRITABLE |
-        PAGE_USER;
+    for (uint64_t table = 0; table < USER_PAGE_TABLE_COUNT; ++table)
+    {
+        page_directories[1][table] =
+            reinterpret_cast<uint64_t>(user_page_tables[table]) |
+            PAGE_PRESENT |
+            PAGE_WRITABLE |
+            PAGE_USER;
+
+        /*
+         * Each page table maps one 2 MiB virtual region.
+         * Its backing pages are the contiguous user_memory buffer.
+         */
+        for (uint64_t i = 0; i < 512; ++i)
+        {
+            const uint64_t page_index = table * 512 + i;
+
+            user_page_tables[table][i] =
+                reinterpret_cast<uint64_t>(
+                    user_memory + page_index * PAGE_SIZE
+                ) |
+                PAGE_PRESENT |
+                PAGE_WRITABLE |
+                PAGE_USER;
+        }
+    }
 
     /*
-     * The user stack begins at 0x40200000.
-     *
-     * It occupies the next 2 MiB virtual region, but
-     * only its first 16 pages are mapped to user_stack.
-     * The remaining pages preserve their identity mapping.
+     * The stack starts immediately after the 16 MiB image,
+     * at 0x41000000. It occupies its own 2 MiB page-table region.
      */
-
-    page_directories[1][1] =
+    page_directories[1][USER_PAGE_TABLE_COUNT] =
         reinterpret_cast<uint64_t>(user_stack_page_table) |
         PAGE_PRESENT |
         PAGE_WRITABLE |
         PAGE_USER;
 
     /*
-     * Initialize image page table.
-     *
-     * Unused entries retain identity mappings and remain
-     * supervisor-only.
+     * Preserve supervisor-only identity mappings in unused stack
+     * pages. Only the first USER_STACK_PAGE_COUNT pages point to
+     * the user stack buffer.
      */
     for (unsigned i = 0; i < 512; ++i)
     {
         const uint64_t physical =
-            ONE_GB + static_cast<uint64_t>(i) * PAGE_SIZE;
-
-        user_page_table[i] =
-            physical |
-            PAGE_PRESENT |
-            PAGE_WRITABLE;
-    }
-
-    /*
-     * Map all 2 MiB of executable memory as user-accessible.
-     */
-    for (uint64_t i = 0; i < USER_PAGE_COUNT; ++i)
-    {
-        user_page_table[i] =
-            reinterpret_cast<uint64_t>(
-                user_memory + i * PAGE_SIZE
-            ) |
-            PAGE_PRESENT |
-            PAGE_WRITABLE |
-            PAGE_USER;
-    }
-
-    /*
-     * Initialize stack page table.
-     */
-    for (unsigned i = 0; i < 512; ++i)
-    {
-        const uint64_t physical =
-            ONE_GB + TWO_MB +
+            ONE_GB + USER_SIZE +
             static_cast<uint64_t>(i) * PAGE_SIZE;
 
         user_stack_page_table[i] =
@@ -313,10 +304,6 @@ static bool initialize_page_tables(const A2BootInfo* boot)
             PAGE_WRITABLE;
     }
 
-    /*
-     * Map the first 64 KiB of the second region as the
-     * user stack.
-     */
     for (uint64_t i = 0; i < USER_STACK_PAGE_COUNT; ++i)
     {
         user_stack_page_table[i] =
