@@ -425,11 +425,24 @@ void arch_syscall_handler(SyscallFrame* frame)
                 return;
             }
 
+            const int16_t move_x = static_cast<int16_t>(dx);
+            const int16_t move_y = static_cast<int16_t>(dy);
+            pointer_x += move_x;
+            pointer_y += move_y;
+            if (pointer_x < 0) pointer_x = 0;
+            if (pointer_y < 0) pointer_y = 0;
+            if (pointer_x >= static_cast<int32_t>(console_get_width())) pointer_x = static_cast<int32_t>(console_get_width()) - 1;
+            if (pointer_y >= static_cast<int32_t>(console_get_height())) pointer_y = static_cast<int32_t>(console_get_height()) - 1;
             const uint64_t event = 1ULL |
                 (static_cast<uint64_t>(buttons) << 8) |
                 (static_cast<uint64_t>(static_cast<uint16_t>(dx)) << 16) |
                 (static_cast<uint64_t>(static_cast<uint16_t>(dy)) << 32);
 
+            const uint64_t hit_pid = ATL2S::Graphics::pointer_event(
+                static_cast<uint32_t>(pointer_x), static_cast<uint32_t>(pointer_y),
+                buttons, previous_mouse_buttons, move_x, move_y);
+            if (hit_pid) focused_input_pid = hit_pid;
+            previous_mouse_buttons = buttons;
             if (focused_input_pid && focused_input_pid != pid)
                 route_mouse(focused_input_pid, event);
 
@@ -760,7 +773,14 @@ void arch_syscall_handler(SyscallFrame* frame)
         case 31:
         {
             const uint64_t pid = ATL2S::Process::current_pid();
-            frame->rax = ATL2S::Graphics::register_desktop(pid) ? 0 : static_cast<uint64_t>(-1);
+            if (!ATL2S::Graphics::register_desktop(pid))
+            {
+                frame->rax = static_cast<uint64_t>(-1);
+                return;
+            }
+            desktop_input_pid = pid;
+            focused_input_pid = pid;
+            frame->rax = 0;
             return;
         }
 
