@@ -171,6 +171,7 @@ $(BUILD)/HYPER.KRN: \
         $(BUILD)/main.o \
         $(BUILD)/console.o \
         $(BUILD)/keyboard.o \
+        $(BUILD)/mouse.o \
         $(BUILD)/shell.o \
         $(BUILD)/a2fs.o \
         $(BUILD)/block_device.o \
