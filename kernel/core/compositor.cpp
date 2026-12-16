@@ -272,7 +272,7 @@ namespace ATL2S::Compositor
             item.flags = (window.visible ? 1u : 0u) |
                          (window.pid == focused_pid ? 2u : 0u) |
                          (window.desktop ? 4u : 0u);
-            item.reserved = 0;
+            item.reserved = static_cast<uint32_t>(window.z_order);
             for (unsigned j = 0; j < sizeof(item.title); ++j)
                 item.title[j] = window.title[j];
         }
