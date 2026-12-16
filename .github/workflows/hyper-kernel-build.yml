@@ -1,4 +1,4 @@
-name: HYPER kernel build
+name: HYPER kernel build # compositor and terminal integration
 
 on:
   push:
