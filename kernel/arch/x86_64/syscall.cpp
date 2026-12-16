@@ -10,12 +10,12 @@
 static constexpr uint64_t USER_BASE = 0x40000000ULL;
 
 /*
- * User image: 0x40000000 - 0x40200000 (2 MiB)
- * User stack: 0x40200000 - 0x40210000 (64 KiB)
+ * User image: 0x40000000 - 0x41000000 (16 MiB)
+ * User stack: 0x41000000 - 0x41040000 (256 KiB)
  *
- * USER_END is exclusive.
+ * USER_END is exclusive and matches USER_STACK_TOP in ring3.cpp.
  */
-static constexpr uint64_t USER_END = 0x40210000ULL;
+static constexpr uint64_t USER_END = 0x41040000ULL;
 
 static constexpr uint64_t SYSCALL_EXIT_MAGIC =
     0xA2E0000000000001ULL;
