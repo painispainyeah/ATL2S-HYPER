@@ -377,17 +377,32 @@ namespace ATL2S::Process
 
     uint64_t terminal_child_count()
     {
-        if (!current || !current->terminal_session)
+        if (!current)
             return 0;
 
         uint64_t count = 0;
+        if (current->terminal_session)
+        {
+            for (unsigned i = 0; i < MAX_PROCESSES; ++i)
+            {
+                const Process& process = processes[i];
+                if (process.state != State::FREE &&
+                    process.state != State::ZOMBIE &&
+                    process.pid != current->pid &&
+                    process.terminal_owner == current->pid)
+                    ++count;
+            }
+            return count;
+        }
+
+        // Desktop shells use this query to stop consuming keyboard input
+        // while any GUI terminal owns the foreground input stream.
         for (unsigned i = 0; i < MAX_PROCESSES; ++i)
         {
             const Process& process = processes[i];
             if (process.state != State::FREE &&
                 process.state != State::ZOMBIE &&
-                process.pid != current->pid &&
-                process.terminal_owner == current->pid)
+                process.terminal_session)
                 ++count;
         }
         return count;
