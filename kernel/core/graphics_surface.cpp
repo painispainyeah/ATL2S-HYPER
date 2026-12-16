@@ -552,8 +552,15 @@ namespace ATL2S::Graphics
             return;
         }
 
-        // Rebuild the full scene to erase pixels left by moved/hidden windows.
-        console_clear();
+        // The desktop surface is an opaque, full-screen background. It is
+        // composited first (z=0), so clearing the physical framebuffer here
+        // is redundant and used to add two full-screen memory passes.
+        // Keep the fallback for boot/debug paths where no desktop exists.
+        Surface* desktop_background = desktop_pid ? find(desktop_pid, 0) : nullptr;
+        if (!desktop_background || !desktop_background->visible ||
+            desktop_background->width < console_get_width() ||
+            desktop_background->height < console_get_height())
+            console_clear();
 
         Surface* ordered[MAX_SURFACES]{};
         unsigned count = 0;
