@@ -5,6 +5,7 @@ on:
     branches:
       - process-multitasking
       - terminal-io-routing
+      - desktop-compositor-complete
   pull_request:
     branches:
       - main
