@@ -136,6 +136,14 @@ void arch_syscall_handler(SyscallFrame* frame)
             const char* text =
                 reinterpret_cast<const char*>(pointer);
 
+            // CLI child output is routed into its owning GUI terminal.
+            // Processes without a terminal keep the legacy kernel console.
+            if (ATL2S::Process::write_terminal_output(text, length))
+            {
+                frame->rax = length;
+                return;
+            }
+
             for (uint64_t i = 0; i < length; ++i)
                 console_put(text[i]);
 
@@ -149,8 +157,20 @@ void arch_syscall_handler(SyscallFrame* frame)
         // ------------------------------------------------
         case 2:
         {
-            const uint8_t key =
-                static_cast<uint8_t>(keyboard_getchar());
+            uint8_t key = 0;
+            if (ATL2S::Process::current_terminal_owner())
+            {
+                char terminal_key = 0;
+                if (ATL2S::Process::read_terminal_input(&terminal_key))
+                    key = static_cast<uint8_t>(terminal_key);
+                // Terminal-attached CLI applications poll with syscall 2.
+                // Returning zero leaves the process runnable so the terminal
+                // UI can continue feeding its input queue.
+            }
+            else
+            {
+                key = static_cast<uint8_t>(keyboard_getchar());
+            }
 
             if (key == 3)
             {
@@ -622,6 +642,55 @@ void arch_syscall_handler(SyscallFrame* frame)
                 frame->rcx != 0
             );
             frame->rax = 0;
+            return;
+        }
+
+        // 23: Register the current process as a GUI terminal.
+        case 23:
+        {
+            ATL2S::Process::register_terminal();
+            frame->rax = ATL2S::Process::current_pid();
+            return;
+        }
+
+        // 24: Read bytes written by CLI child processes.
+        // RDI=output buffer, RSI=capacity. Returns available byte count.
+        case 24:
+        {
+            if (!frame->rsi || !valid_user_range(frame->rdi, frame->rsi))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+            frame->rax = ATL2S::Process::read_terminal_output(
+                ATL2S::Process::current_pid(),
+                reinterpret_cast<char*>(frame->rdi),
+                frame->rsi
+            );
+            return;
+        }
+
+        // 25: Queue keyboard input for the terminal's foreground CLI process.
+        // RDI=input bytes, RSI=length.
+        case 25:
+        {
+            if (!frame->rsi || !valid_user_range(frame->rdi, frame->rsi))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+            frame->rax = ATL2S::Process::write_terminal_input(
+                ATL2S::Process::current_pid(),
+                reinterpret_cast<const char*>(frame->rdi),
+                frame->rsi
+            );
+            return;
+        }
+
+        // 26: Number of active CLI processes attached to this terminal.
+        case 26:
+        {
+            frame->rax = ATL2S::Process::terminal_child_count();
             return;
         }
 
