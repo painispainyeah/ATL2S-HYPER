@@ -758,12 +758,25 @@ void arch_syscall_handler(SyscallFrame* frame)
             }
             const auto* user = reinterpret_cast<const ATL2S::Graphics::WindowConfig*>(frame->rsi);
             ATL2S::Graphics::WindowConfig config{};
-            config.x = user->x;
-            config.y = user->y;
-            config.width = user->width;
-            config.height = user->height;
-            config.z = user->z;
-            config.visible = user->visible;
+            config.x = user->x; config.y = user->y;
+            config.width = user->width; config.height = user->height;
+            config.frame_x = user->frame_x; config.frame_y = user->frame_y;
+            config.frame_width = user->frame_width;
+            config.frame_height = user->frame_height;
+            config.z = user->z; config.visible = user->visible;
+            bool terminated = false;
+            for (unsigned i = 0; i < sizeof(config.title); ++i)
+            {
+                if (!valid_user_range(frame->rsi + offsetof(ATL2S::Graphics::WindowConfig, title) + i, 1))
+                    break;
+                config.title[i] = user->title[i];
+                if (!config.title[i]) { terminated = true; break; }
+            }
+            if (!terminated)
+            {
+                frame->rax = static_cast<uint64_t>(-22);
+                return;
+            }
             frame->rax = ATL2S::Graphics::configure_window(
                 ATL2S::Process::current_pid(), frame->rdi, config) ? 0
                 : static_cast<uint64_t>(-1);
@@ -773,6 +786,23 @@ void arch_syscall_handler(SyscallFrame* frame)
         // 26: Return the current process ID.
         case 26:
             frame->rax = ATL2S::Process::current_pid();
+            return;
+
+        // 29: Select the current process graphics layer (0=desktop/content,
+        // 1=desktop overlay). Each process has its own layer selection.
+        case 29:
+            frame->rax = ATL2S::Graphics::set_layer(
+                ATL2S::Process::current_pid(),
+                static_cast<uint32_t>(frame->rdi)) ? 0
+                : static_cast<uint64_t>(-22);
+            return;
+
+        // 30: Clear a graphics layer to transparent pixels.
+        case 30:
+            ATL2S::Graphics::clear_layer(
+                ATL2S::Process::current_pid(),
+                static_cast<uint32_t>(frame->rdi));
+            frame->rax = 0;
             return;
 
         // 27: Set the keyboard/mouse input focus. Only the desktop process
