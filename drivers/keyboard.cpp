@@ -31,7 +31,8 @@ static bool extended = false;
 static char decode_key()
 {
     const uint8_t status = inb(0x64);
-    if (!(status & 1) || (status & 0x20)) return 0;
+    if (!(status & 1)) return 0;
+    if (status & 0x20) { (void)inb(0x60); return 0; }
     const uint8_t scan = inb(0x60);
     if (scan == 0xE0) { extended = true; return 0; }
 
