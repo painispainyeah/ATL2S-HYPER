@@ -38,6 +38,11 @@ isr_timer:
 
     movq %rsp, %r12
     movq %rsp, %rdi
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
     andq $-16, %rsp
     call process_timer_interrupt
 
@@ -52,6 +57,11 @@ isr_timer:
     jz 2f
     movq %r12, %rsp
 2:
+    movw $0x1B, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
     popq %r15
     popq %r14
     popq %r13
@@ -303,6 +313,11 @@ isr_common:
 
     movq %rsp, %r12
     movq %rsp, %rdi
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
     andq $-16, %rsp
     call process_exception_interrupt
 
@@ -313,6 +328,12 @@ isr_common:
     movq process_next_cr3(%rip), %rdx
     movq %rdx, %cr3
     movq %r12, %rsp
+
+    movw $0x1B, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
 
     popq %r15
     popq %r14
