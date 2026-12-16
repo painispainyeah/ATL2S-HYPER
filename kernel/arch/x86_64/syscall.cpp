@@ -7,6 +7,7 @@
 #include "atl2s/keyboard.hpp"
 #include "atl2s/address_space.hpp"
 #include "atl2s/process.hpp"
+#include "atl2s/compositor.hpp"
 #include "../../../drivers/mouse.hpp"
 
 static constexpr uint64_t USER_BASE = 0x40000000ULL;
@@ -622,6 +623,107 @@ void arch_syscall_handler(SyscallFrame* frame)
                 frame->rcx != 0
             );
             frame->rax = 0;
+            return;
+        }
+
+        // 23: Draw into the calling process's private graphics surface.
+        // RDI=DrawCommand[], RSI=count. This never writes to the scanout buffer.
+        case 23:
+        {
+            const uint64_t count = frame->rsi;
+            if (!count || count > ATL2S::Compositor::MAX_DRAW_COMMANDS ||
+                count > UINT64_MAX / sizeof(ATL2S::Compositor::DrawCommand))
+            {
+                frame->rax = static_cast<uint64_t>(-22);
+                return;
+            }
+
+            const uint64_t bytes =
+                count * sizeof(ATL2S::Compositor::DrawCommand);
+            if (!valid_user_range(frame->rdi, bytes) ||
+                !ATL2S::Process::current_pid())
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+
+            frame->rax = static_cast<uint64_t>(
+                ATL2S::Compositor::draw_batch(
+                    ATL2S::Process::current_pid(),
+                    reinterpret_cast<const ATL2S::Compositor::DrawCommand*>(frame->rdi),
+                    count
+                )
+            );
+            return;
+        }
+
+        // 24: Composite all visible process surfaces to the physical display.
+        // Only A-Shell is allowed to request a desktop composition.
+        case 24:
+        {
+            if (!ATL2S::Process::is_desktop_shell())
+            {
+                frame->rax = static_cast<uint64_t>(-1);
+                return;
+            }
+            ATL2S::Compositor::present();
+            frame->rax = 0;
+            return;
+        }
+
+        // 25: Snapshot compositor windows.
+        // RDI=WindowInfo[], RSI=capacity. A-Shell is the window manager.
+        case 25:
+        {
+            const uint64_t capacity = frame->rsi;
+            if (!ATL2S::Process::is_desktop_shell() ||
+                !capacity || capacity > ATL2S::Compositor::MAX_WINDOWS ||
+                !valid_user_range(
+                    frame->rdi,
+                    capacity * sizeof(ATL2S::Compositor::WindowInfo)))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+
+            ATL2S::Compositor::WindowInfo items[ATL2S::Compositor::MAX_WINDOWS] = {};
+            const uint64_t count =
+                ATL2S::Compositor::snapshot(items, capacity);
+            auto* output =
+                reinterpret_cast<ATL2S::Compositor::WindowInfo*>(frame->rdi);
+            for (uint64_t i = 0; i < count; ++i)
+            {
+                output[i].pid = items[i].pid;
+                output[i].x = items[i].x;
+                output[i].y = items[i].y;
+                output[i].width = items[i].width;
+                output[i].height = items[i].height;
+                output[i].flags = items[i].flags;
+                output[i].reserved = 0;
+                for (unsigned j = 0; j < sizeof(output[i].title); ++j)
+                    output[i].title[j] = items[i].title[j];
+            }
+            frame->rax = count;
+            return;
+        }
+
+        // 26: Move, show/hide, or focus a process window.
+        // RDI=PID, RSI=x, RDX=y, RCX=flags (bit0 visible, bit1 focus).
+        case 26:
+        {
+            if (!ATL2S::Process::is_desktop_shell())
+            {
+                frame->rax = static_cast<uint64_t>(-1);
+                return;
+            }
+            frame->rax = static_cast<uint64_t>(
+                ATL2S::Compositor::update_window(
+                    frame->rdi,
+                    static_cast<uint32_t>(frame->rsi),
+                    static_cast<uint32_t>(frame->rdx),
+                    static_cast<uint32_t>(frame->rcx)
+                )
+            );
             return;
         }
 
