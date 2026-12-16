@@ -37,6 +37,7 @@ void isr28(); void isr29(); void isr30(); void isr31();
 
 void isr_default();
 void isr128();
+void isr_timer();
 }
 
 using ISR = void (*)();
@@ -71,6 +72,9 @@ static void load_idt() {
 
     for (unsigned i = 0; i < 32; ++i)
         set_gate(i, exception_handlers[i]);
+
+    // IRQ0 is remapped to vector 32 by the process scheduler.
+    set_gate(32, isr_timer);
 
     // Present, DPL 3, 64-bit interrupt gate.
     set_gate(0x80, isr128, 0xEE);
