@@ -12,3 +12,9 @@ void console_write(const char* text);
 void console_set_cursor(uint32_t x, uint32_t y);
 uint32_t console_get_columns();
 uint32_t console_get_rows();
+
+/* Basic drawing primitives for Ring 3 graphical applications. */
+void console_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, uint32_t color);
+void console_draw_text(const char* text, uint32_t x, uint32_t y, uint32_t color);
+uint32_t console_get_width();
+uint32_t console_get_height();

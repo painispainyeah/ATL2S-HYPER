@@ -261,6 +261,14 @@ static void pixel(
     if (!fb || x >= W || y >= H)
         return;
 
+    // GOP format 1 stores red in the low byte; format 0 stores blue.
+    if (F == 1)
+    {
+        color = (color & 0xFF00FF00u) |
+                ((color & 0x000000FFu) << 16) |
+                ((color & 0x00FF0000u) >> 16);
+    }
+
     fb[(y * (P / 4)) + x] = color;
 }
 
@@ -440,14 +448,14 @@ void console_put(char c)
 
     erase_cursor();
 
-    if (c == '\r')
+        if (c == 13)
     {
         cx = 0;
         draw_cursor();
         return;
     }
 
-    if (c == '\n')
+        if (c == 10)
     {
         cx = 0;
 
@@ -498,4 +506,102 @@ void console_write(const char* text)
 
     while (*text)
         console_put(*text++);
+}
+
+uint32_t console_get_width()
+{
+    return W;
+}
+
+uint32_t console_get_height()
+{
+    return H;
+}
+
+void console_fill_rect(
+    uint32_t x,
+    uint32_t y,
+    uint32_t width,
+    uint32_t height,
+    uint32_t color
+)
+{
+    if (!fb || !width || !height || x >= W || y >= H)
+        return;
+
+    uint64_t right = static_cast<uint64_t>(x) + width;
+    uint64_t bottom = static_cast<uint64_t>(y) + height;
+
+    if (right > W) right = W;
+    if (bottom > H) bottom = H;
+
+    for (uint32_t py = y; py < bottom; ++py)
+        for (uint32_t px = x; px < right; ++px)
+            pixel(px, py, color);
+}
+
+static void draw_color(
+    char c,
+    unsigned x,
+    unsigned y,
+    uint32_t color
+)
+{
+    const uint8_t* g = glyph(c);
+
+    for (unsigned r = 0; r < 7; ++r)
+    {
+        for (unsigned col = 0; col < 5; ++col)
+        {
+            if (g[r] & (1u << (4 - col)))
+            {
+                for (unsigned yy = 0; yy < 2; ++yy)
+                    for (unsigned xx = 0; xx < 2; ++xx)
+                        pixel(x + col * 2 + xx, y + r * 2 + yy, color);
+            }
+        }
+    }
+}
+
+void console_draw_text(
+    const char* text,
+    uint32_t x,
+    uint32_t y,
+    uint32_t color
+)
+{
+    if (!text || !fb || x >= W || y >= H)
+        return;
+
+    const uint32_t origin_x = x;
+
+    while (*text)
+    {
+        const char c = *text++;
+
+        if (c == 10)
+        {
+            x = origin_x;
+            y += 18;
+            continue;
+        }
+
+        if (c == 13)
+        {
+            x = origin_x;
+            continue;
+        }
+
+        draw_color(c, x, y, color);
+        x += 12;
+
+        if (x >= W)
+        {
+            x = origin_x;
+            y += 18;
+        }
+
+        if (y >= H)
+            break;
+    }
 }
