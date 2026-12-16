@@ -389,3 +389,44 @@ uint64_t* process_exit_from_syscall()
     uint64_t* idle = prepare_idle_frame();
     return idle;
 }
+
+extern "C"
+uint64_t* process_exception_interrupt(uint64_t* raw_frame)
+{
+    using namespace ATL2S::Process;
+    auto* frame = reinterpret_cast<InterruptFrame*>(raw_frame);
+
+    extern void arch_exception_handler(
+        uint64_t, uint64_t, uint64_t, uint64_t, uint64_t
+    );
+
+    if (!frame || (frame->cs & 3ULL) != 3ULL || !current)
+    {
+        if (frame)
+            arch_exception_handler(
+                frame->vector, frame->error, frame->rip,
+                frame->cs, frame->rflags
+            );
+        for (;;)
+            __asm__ __volatile__("cli; hlt");
+    }
+
+    console_write("[PROCESS] User application faulted; terminating it.\\n");
+    current->state = State::ZOMBIE;
+    current = nullptr;
+
+    Process* next = next_runnable(nullptr);
+    if (next)
+    {
+        activate_process(next);
+        return next->saved_frame;
+    }
+
+    activate_process(nullptr);
+    uint64_t* idle = prepare_idle_frame();
+    if (idle)
+        return idle;
+
+    for (;;)
+        __asm__ __volatile__("cli; hlt");
+}
