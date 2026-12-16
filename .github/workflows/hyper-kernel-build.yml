@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - process-multitasking
+      - terminal-io-routing
   pull_request:
     branches:
       - main
