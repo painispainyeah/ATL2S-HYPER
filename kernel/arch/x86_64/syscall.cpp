@@ -295,7 +295,7 @@ void arch_syscall_handler(SyscallFrame* frame)
             // Terminal. Keep the kernel console clear for non-terminal apps.
             if (ATL2S::Process::current_terminal_owner())
             {
-                const char clear_control = '\\f';
+                const char clear_control = '\f';
                 ATL2S::Process::write_terminal_output(&clear_control, 1);
             }
             else
