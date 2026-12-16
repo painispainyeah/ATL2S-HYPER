@@ -2,6 +2,8 @@
 
 #include <stdint.h>
 
+struct A2BootInfo;
+
 namespace ATL2S::Memory
 {
     // Initializes a page-frame allocator from the UEFI memory map passed
