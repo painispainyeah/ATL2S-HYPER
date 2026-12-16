@@ -2,6 +2,7 @@
 #include <stdint.h>
 
 #include "../../core/console.hpp"
+#include "../../../system/shell/shell.hpp"
 #include "../../drivers/storage/a2fs.hpp"
 #include "atl2s/keyboard.hpp"
 #include "../../../drivers/mouse.hpp"
@@ -408,6 +409,48 @@ void arch_syscall_handler(SyscallFrame* frame)
             }
 
             frame->rax = bytes_written;
+            return;
+        }
+
+        // 16: Present the completed graphical backbuffer.
+        case 16:
+        {
+            console_present();
+            frame->rax = 0;
+            return;
+        }
+
+        // 17: Execute a line through the native ATL2S shell parser.
+        // RDI=command, RSI=output buffer, RDX=output capacity.
+        case 17:
+        {
+            if (!valid_user_range(frame->rdi, 1) ||
+                !frame->rdx || !valid_user_range(frame->rsi, frame->rdx))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+
+            char command[256];
+            const char* source = reinterpret_cast<const char*>(frame->rdi);
+            bool terminated = false;
+            for (uint64_t i = 0; i < sizeof(command) - 1; ++i)
+            {
+                if (!valid_user_range(frame->rdi + i, 1)) break;
+                command[i] = source[i];
+                if (!command[i]) { terminated = true; break; }
+            }
+            if (!terminated)
+            {
+                frame->rax = static_cast<uint64_t>(-7);
+                return;
+            }
+
+            frame->rax = shell_execute_from_app(
+                command,
+                reinterpret_cast<char*>(frame->rsi),
+                frame->rdx
+            );
             return;
         }
 
