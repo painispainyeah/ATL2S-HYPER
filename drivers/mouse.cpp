@@ -62,6 +62,8 @@ bool mouse_init()
     outb(0x60, config);
 
     if (!mouse_command(0xF6)) return false; // Defaults.
+    // Raise the standard PS/2 reporting rate from 100 Hz to 200 Hz.
+    if (!mouse_command(0xF3) || !mouse_command(200)) return false;
     if (!mouse_command(0xF4)) return false; // Streaming mode.
 
     packet_index = 0;
@@ -77,7 +79,7 @@ bool mouse_poll(int32_t* dx, int32_t* dy, uint8_t* buttons)
     bool event = false;
 
     // Drain pending auxiliary bytes, but never consume keyboard bytes.
-    for (unsigned count = 0; count < 16; ++count)
+    for (unsigned count = 0; count < 64; ++count)
     {
         const uint8_t status = inb(0x64);
         if (!(status & 1) || !(status & 0x20))
@@ -98,8 +100,11 @@ bool mouse_poll(int32_t* dx, int32_t* dy, uint8_t* buttons)
                 continue; // Ignore overflow packets.
 
             *buttons = packet[0] & 0x07;
-            *dx = static_cast<int8_t>(packet[1]);
-            *dy = -static_cast<int8_t>(packet[2]);
+            // Several packets can arrive between user-space polls. Accumulate
+            // movement instead of keeping only the last packet and silently
+            // throwing away the rest of the cursor motion.
+            *dx += static_cast<int8_t>(packet[1]);
+            *dy -= static_cast<int8_t>(packet[2]);
             event = true;
         }
     }
