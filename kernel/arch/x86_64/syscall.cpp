@@ -8,6 +8,79 @@
 #include "atl2s/address_space.hpp"
 #include "atl2s/process.hpp"
 #include "atl2s/graphics_surface.hpp"
+
+static constexpr unsigned INPUT_QUEUE_COUNT = 16;
+static constexpr unsigned MOUSE_QUEUE_SIZE = 32;
+static constexpr unsigned KEY_QUEUE_SIZE = 64;
+
+struct RoutedInputQueue
+{
+    uint64_t pid;
+    uint64_t mouse[MOUSE_QUEUE_SIZE];
+    uint8_t keys[KEY_QUEUE_SIZE];
+    unsigned mouse_read, mouse_write, mouse_count;
+    unsigned key_read, key_write, key_count;
+};
+
+static RoutedInputQueue input_queues[INPUT_QUEUE_COUNT]{};
+static uint64_t desktop_input_pid = 0;
+static uint64_t focused_input_pid = 0;
+
+static RoutedInputQueue* input_queue(uint64_t pid)
+{
+    if (!pid) return nullptr;
+    for (unsigned i = 0; i < INPUT_QUEUE_COUNT; ++i)
+        if (input_queues[i].pid == pid) return &input_queues[i];
+    for (unsigned i = 0; i < INPUT_QUEUE_COUNT; ++i)
+        if (!input_queues[i].pid)
+        {
+            input_queues[i] = {};
+            input_queues[i].pid = pid;
+            return &input_queues[i];
+        }
+    return nullptr;
+}
+
+static void route_mouse(uint64_t pid, uint64_t event)
+{
+    RoutedInputQueue* queue = input_queue(pid);
+    if (!queue || queue->mouse_count == MOUSE_QUEUE_SIZE) return;
+    queue->mouse[queue->mouse_write] = event;
+    queue->mouse_write = (queue->mouse_write + 1) % MOUSE_QUEUE_SIZE;
+    ++queue->mouse_count;
+}
+
+static void route_key(uint64_t pid, uint8_t key)
+{
+    RoutedInputQueue* queue = input_queue(pid);
+    if (!queue || queue->key_count == KEY_QUEUE_SIZE) return;
+    queue->keys[queue->key_write] = key;
+    queue->key_write = (queue->key_write + 1) % KEY_QUEUE_SIZE;
+    ++queue->key_count;
+}
+
+static uint64_t take_mouse(uint64_t pid)
+{
+    RoutedInputQueue* queue = input_queue(pid);
+    if (!queue || !queue->mouse_count) return 0;
+    const uint64_t value = queue->mouse[queue->mouse_read];
+    queue->mouse_read = (queue->mouse_read + 1) % MOUSE_QUEUE_SIZE;
+    --queue->mouse_count;
+    return value;
+}
+
+static uint8_t take_key(uint64_t pid)
+{
+    RoutedInputQueue* queue = input_queue(pid);
+    if (!queue || !queue->key_count) return 0;
+    const uint8_t value = queue->keys[queue->key_read];
+    queue->key_read = (queue->key_read + 1) % KEY_QUEUE_SIZE;
+    --queue->key_count;
+    return value;
+}
+
+
+#include "atl2s/graphics_surface.hpp"
 #include "../../../drivers/mouse.hpp"
 
 static constexpr uint64_t USER_BASE = 0x40000000ULL;
@@ -370,27 +443,54 @@ void arch_syscall_handler(SyscallFrame* frame)
         // signed dy bits 32..47.
         case 11:
         {
+            const uint64_t pid = ATL2S::Process::current_pid();
+            if (pid && !desktop_input_pid)
+            {
+                desktop_input_pid = pid;
+                focused_input_pid = pid;
+            }
+
+            if (pid && pid != desktop_input_pid)
+            {
+                frame->rax = take_mouse(pid);
+                return;
+            }
+
             int32_t dx = 0;
             int32_t dy = 0;
             uint8_t buttons = 0;
-
             if (!mouse_poll(&dx, &dy, &buttons))
             {
                 frame->rax = 0;
                 return;
             }
 
-            frame->rax = 1ULL |
+            const uint64_t event = 1ULL |
                 (static_cast<uint64_t>(buttons) << 8) |
                 (static_cast<uint64_t>(static_cast<uint16_t>(dx)) << 16) |
                 (static_cast<uint64_t>(static_cast<uint16_t>(dy)) << 32);
+
+            if (focused_input_pid && focused_input_pid != pid)
+                route_mouse(focused_input_pid, event);
+
+            frame->rax = event;
             return;
         }
 
         // 12: Poll keyboard without blocking.
         case 12:
         {
-            const uint8_t key = static_cast<uint8_t>(keyboard_pollchar());
+            const uint64_t pid = ATL2S::Process::current_pid();
+            uint8_t key = 0;
+            if (pid && pid != desktop_input_pid)
+                key = take_key(pid);
+            else
+            {
+                key = static_cast<uint8_t>(keyboard_pollchar());
+                if (key && focused_input_pid && focused_input_pid != pid)
+                    route_key(focused_input_pid, key);
+            }
+
             if (key == 3)
             {
                 ring3_exit_code = EXIT_CODE_ABORTED;
@@ -667,6 +767,40 @@ void arch_syscall_handler(SyscallFrame* frame)
             frame->rax = ATL2S::Graphics::configure_window(
                 ATL2S::Process::current_pid(), frame->rdi, config) ? 0
                 : static_cast<uint64_t>(-1);
+            return;
+        }
+
+        // 26: Return the current process ID.
+        case 26:
+            frame->rax = ATL2S::Process::current_pid();
+            return;
+
+        // 27: Set the keyboard/mouse input focus. Only the desktop process
+        // may change focus; hardware events are copied to the focused app.
+        case 27:
+        {
+            const uint64_t caller = ATL2S::Process::current_pid();
+            const uint64_t target = frame->rdi;
+            if (!caller || caller != desktop_input_pid || !target)
+            {
+                frame->rax = static_cast<uint64_t>(-1);
+                return;
+            }
+
+            ATL2S::Process::ProcessInfo items[16]{};
+            const uint64_t count = ATL2S::Process::snapshot(items, 16);
+            bool found = target == desktop_input_pid;
+            for (uint64_t i = 0; i < count; ++i)
+                if (items[i].pid == target) found = true;
+
+            if (!found)
+            {
+                frame->rax = static_cast<uint64_t>(-3);
+                return;
+            }
+
+            focused_input_pid = target;
+            frame->rax = 0;
             return;
         }
 
