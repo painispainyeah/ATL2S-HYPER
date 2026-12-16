@@ -314,15 +314,34 @@ namespace ATL2S::Graphics
 
         console_draw_text(surface.title, x + 10, y + 9, 0xFFFFFF);
 
-        const uint32_t bx = x + w - 23;
         const uint32_t by = y + 6;
-        console_fill_rect(bx, by, 16, 15, 0xC0C0C0);
-        console_fill_rect(bx, by, 16, 2, 0xFFFFFF);
-        console_fill_rect(bx, by, 2, 15, 0xFFFFFF);
-        console_fill_rect(bx + 14, by, 2, 15, 0x404040);
-        console_fill_rect(bx, by + 13, 16, 2, 0x404040);
-        console_fill_rect(bx + 5, by + 5, 6, 2, 0x000000);
-        console_fill_rect(bx + 5, by + 8, 6, 2, 0x000000);
+        for (unsigned button = 0; button < 3; ++button)
+        {
+            const uint32_t bx = x + w - 23 - button * 19;
+            console_fill_rect(bx, by, 16, 15, 0xC0C0C0);
+            console_fill_rect(bx, by, 16, 2, 0xFFFFFF);
+            console_fill_rect(bx, by, 2, 15, 0xFFFFFF);
+            console_fill_rect(bx + 14, by, 2, 15, 0x404040);
+            console_fill_rect(bx, by + 13, 16, 2, 0x404040);
+
+            if (button == 0)
+            {
+                for (unsigned i = 0; i < 7; ++i)
+                {
+                    console_fill_rect(bx + 4 + i, by + 4 + i, 2, 2, 0x000000);
+                    console_fill_rect(bx + 10 - i, by + 4 + i, 2, 2, 0x000000);
+                }
+            }
+            else if (button == 1)
+            {
+                console_fill_rect(bx + 4, by + 3, 8, 2, 0x000000);
+                console_fill_rect(bx + 4, by + 3, 2, 8, 0x000000);
+                console_fill_rect(bx + 10, by + 3, 2, 8, 0x000000);
+                console_fill_rect(bx + 4, by + 9, 8, 2, 0x000000);
+            }
+            else
+                console_fill_rect(bx + 4, by + 10, 8, 2, 0x000000);
+        }
     }
 
     void present(uint64_t current_pid)
