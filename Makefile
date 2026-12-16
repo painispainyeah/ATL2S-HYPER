@@ -100,10 +100,13 @@ $(BUILD)/entry.o: kernel/entry.cpp | $(BUILD)
 $(BUILD)/main.o: kernel/core/main.cpp | $(BUILD)
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
-$(BUILD)/console.o: kernel/core/console.cpp | $(BUILD)
+$(BUILD)/console.o: kernel/core/console.cpp kernel/core/console.hpp | $(BUILD)
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
-$(BUILD)/process.o: kernel/core/process.cpp kernel/include/atl2s/process.hpp kernel/include/atl2s/address_space.hpp | $(BUILD)
+$(BUILD)/compositor.o: kernel/core/compositor.cpp kernel/include/atl2s/compositor.hpp kernel/core/console.hpp kernel/include/atl2s/physical_memory.hpp | $(BUILD)
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/process.o: kernel/core/process.cpp kernel/include/atl2s/process.hpp kernel/include/atl2s/compositor.hpp kernel/include/atl2s/address_space.hpp | $(BUILD)
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
 $(BUILD)/physical_memory.o: kernel/core/physical_memory.cpp kernel/include/atl2s/physical_memory.hpp kernel/include/atl2s/boot_info.hpp | $(BUILD)
@@ -179,6 +182,7 @@ $(BUILD)/HYPER.KRN: \
         $(BUILD)/entry.o \
         $(BUILD)/main.o \
         $(BUILD)/console.o \
+        $(BUILD)/compositor.o \
         $(BUILD)/physical_memory.o \
         $(BUILD)/process.o \
         $(BUILD)/keyboard.o \
