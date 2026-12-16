@@ -10,7 +10,7 @@ namespace ATL2S::Memory
     static constexpr uint64_t MAX_PHYSICAL = 0x100000000ULL;
     static constexpr uint64_t PAGE_COUNT = MAX_PHYSICAL / PAGE_SIZE;
     static constexpr uint64_t BITMAP_BYTES = PAGE_COUNT / 8;
-    static constexpr uint64_t RESERVED_LOW_MEMORY = 0x04000000ULL;
+    static constexpr uint64_t RESERVED_LOW_MEMORY = 0x08000000ULL;
     static constexpr uint32_t EFI_CONVENTIONAL_MEMORY = 7;
 
     // A set bit means the frame is available. Keeping the bitmap in kernel
