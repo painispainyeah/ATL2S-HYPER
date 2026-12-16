@@ -55,7 +55,7 @@ namespace ATL2S::Compositor
     static bool contains_ashell(const char* name)
     {
         if (!name) return false;
-        for (unsigned i = 0; name[i]; ++i)
+        for (unsigned i = 0; i + 5 < 24 && name[i]; ++i)
         {
             if (name[i] == 'a' && name[i + 1] == 's' &&
                 name[i + 2] == 'h' && name[i + 3] == 'e' &&
@@ -141,7 +141,7 @@ namespace ATL2S::Compositor
             return false;
 
         window->pid = pid;
-        window->z_order = desktop ? 0 : next_z_order++;
+        window->z_order = 0;
         window->x = desktop ? 0 : 72 + static_cast<uint32_t>((pid % 5) * 44);
         window->y = desktop ? 0 : 48 + static_cast<uint32_t>((pid % 5) * 36);
         window->width = width;
@@ -342,21 +342,27 @@ namespace ATL2S::Compositor
                                      window.x, window.y);
         }
 
-        for (uint64_t z = 1; z < next_z_order; ++z)
+        uint64_t previous_z = 0;
+        for (unsigned drawn = 0; drawn < MAX_WINDOWS; ++drawn)
         {
+            const Window* next = nullptr;
             for (unsigned i = 0; i < MAX_WINDOWS; ++i)
             {
-                const Window& window = windows[i];
-                if (!window.active || !window.visible || window.desktop ||
-                    window.z_order != z)
+                const Window& candidate = windows[i];
+                if (!candidate.active || !candidate.visible ||
+                    candidate.desktop || candidate.z_order <= previous_z)
                     continue;
-
-                draw_window_frame(window);
-                console_blit_surface(window.pages, window.page_count,
-                                     window.width, window.height,
-                                     window.x + BORDER,
-                                     window.y + TITLE_HEIGHT + BORDER);
+                if (!next || candidate.z_order < next->z_order)
+                    next = &candidate;
             }
+            if (!next) break;
+
+            draw_window_frame(*next);
+            console_blit_surface(next->pages, next->page_count,
+                                 next->width, next->height,
+                                 next->x + BORDER,
+                                 next->y + TITLE_HEIGHT + BORDER);
+            previous_z = next->z_order;
         }
 
         console_present();
