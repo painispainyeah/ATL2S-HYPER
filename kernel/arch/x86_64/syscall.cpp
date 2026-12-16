@@ -7,6 +7,7 @@
 #include "atl2s/keyboard.hpp"
 #include "atl2s/address_space.hpp"
 #include "atl2s/process.hpp"
+#include "atl2s/graphics_surface.hpp"
 #include "../../../drivers/mouse.hpp"
 
 static constexpr uint64_t USER_BASE = 0x40000000ULL;
@@ -297,13 +298,20 @@ void arch_syscall_handler(SyscallFrame* frame)
         // ------------------------------------------------
         case 9:
         {
-            console_fill_rect(
-                static_cast<uint32_t>(frame->rdi),
-                static_cast<uint32_t>(frame->rsi),
-                static_cast<uint32_t>(frame->rdx),
-                static_cast<uint32_t>(frame->rcx),
-                static_cast<uint32_t>(frame->r8)
-            );
+            const uint64_t pid = ATL2S::Process::current_pid();
+            if (!pid)
+                console_fill_rect(static_cast<uint32_t>(frame->rdi),
+                    static_cast<uint32_t>(frame->rsi),
+                    static_cast<uint32_t>(frame->rdx),
+                    static_cast<uint32_t>(frame->rcx),
+                    static_cast<uint32_t>(frame->r8));
+            else
+                ATL2S::Graphics::fill_rect(pid,
+                    static_cast<uint32_t>(frame->rdi),
+                    static_cast<uint32_t>(frame->rsi),
+                    static_cast<uint32_t>(frame->rdx),
+                    static_cast<uint32_t>(frame->rcx),
+                    static_cast<uint32_t>(frame->r8));
             frame->rax = 0;
             return;
         }
@@ -343,12 +351,16 @@ void arch_syscall_handler(SyscallFrame* frame)
                 return;
             }
 
-            console_draw_text(
-                text,
-                static_cast<uint32_t>(frame->rsi),
-                static_cast<uint32_t>(frame->rdx),
-                static_cast<uint32_t>(frame->r8)
-            );
+            const uint64_t pid = ATL2S::Process::current_pid();
+            if (!pid)
+                console_draw_text(text, static_cast<uint32_t>(frame->rsi),
+                    static_cast<uint32_t>(frame->rdx),
+                    static_cast<uint32_t>(frame->r8));
+            else
+                ATL2S::Graphics::draw_text(pid, text,
+                    static_cast<uint32_t>(frame->rsi),
+                    static_cast<uint32_t>(frame->rdx),
+                    static_cast<uint32_t>(frame->r8));
             frame->rax = 0;
             return;
         }
@@ -391,11 +403,15 @@ void arch_syscall_handler(SyscallFrame* frame)
 
         // 13/14: Framebuffer dimensions.
         case 13:
-            frame->rax = console_get_width();
+            frame->rax = ATL2S::Process::current_pid()
+                ? ATL2S::Graphics::width(ATL2S::Process::current_pid())
+                : console_get_width();
             return;
 
         case 14:
-            frame->rax = console_get_height();
+            frame->rax = ATL2S::Process::current_pid()
+                ? ATL2S::Graphics::height(ATL2S::Process::current_pid())
+                : console_get_height();
             return;
 
         // 15: List an A2FS directory into a user buffer.
@@ -434,7 +450,9 @@ void arch_syscall_handler(SyscallFrame* frame)
         // 16: Present the completed graphical backbuffer.
         case 16:
         {
-            console_present();
+            const uint64_t pid = ATL2S::Process::current_pid();
+            if (pid) ATL2S::Graphics::present(pid);
+            else console_present();
             frame->rax = 0;
             return;
         }
@@ -501,11 +519,13 @@ void arch_syscall_handler(SyscallFrame* frame)
 
                 if (command.type == 1)
                 {
-                    console_fill_rect(
-                        command.x, command.y,
-                        command.width, command.height,
-                        command.color
-                    );
+                    if (ATL2S::Process::current_pid())
+                        ATL2S::Graphics::fill_rect(ATL2S::Process::current_pid(),
+                            command.x, command.y, command.width, command.height,
+                            command.color);
+                    else
+                        console_fill_rect(command.x, command.y,
+                            command.width, command.height, command.color);
                 }
                 else if (command.type == 2)
                 {
@@ -527,9 +547,11 @@ void arch_syscall_handler(SyscallFrame* frame)
                         return;
                     }
 
-                    console_draw_text(
-                        label, command.x, command.y, command.color
-                    );
+                    if (ATL2S::Process::current_pid())
+                        ATL2S::Graphics::draw_text(ATL2S::Process::current_pid(),
+                            label, command.x, command.y, command.color);
+                    else
+                        console_draw_text(label, command.x, command.y, command.color);
                 }
                 else
                 {
@@ -622,6 +644,29 @@ void arch_syscall_handler(SyscallFrame* frame)
                 frame->rcx != 0
             );
             frame->rax = 0;
+            return;
+        }
+
+        // 23: Configure another process's isolated graphics window.
+        // RDI=target PID, RSI=WindowConfig {x,y,width,height,z,visible}.
+        case 23:
+        {
+            if (!valid_user_range(frame->rsi, sizeof(ATL2S::Graphics::WindowConfig)))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+            const auto* user = reinterpret_cast<const ATL2S::Graphics::WindowConfig*>(frame->rsi);
+            ATL2S::Graphics::WindowConfig config{};
+            config.x = user->x;
+            config.y = user->y;
+            config.width = user->width;
+            config.height = user->height;
+            config.z = user->z;
+            config.visible = user->visible;
+            frame->rax = ATL2S::Graphics::configure_window(
+                ATL2S::Process::current_pid(), frame->rdi, config) ? 0
+                : static_cast<uint64_t>(-1);
             return;
         }
 
