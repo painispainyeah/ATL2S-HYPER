@@ -11,6 +11,7 @@ void console_write(const char* text);
 void console_capture_begin(char* buffer, uint32_t capacity);
 uint32_t console_capture_end();
 void console_present();
+void console_set_mouse_cursor(uint32_t x, uint32_t y, uint32_t scale, bool visible);
 
 void console_set_cursor(uint32_t x, uint32_t y);
 uint32_t console_get_columns();
