@@ -15,6 +15,7 @@ static const char* active_about = "ATL2S HYPER";
 static const char* active_version = "0.2.0-dev";
 static ShellCallback active_halt = nullptr;
 static ShellCallback active_reboot = nullptr;
+static bool executing_from_gui_terminal = false;
 static char file_buffer[4096];
 
 static constexpr uint64_t PROGRAM_BUFFER_SIZE = 256 * 1024;
@@ -799,6 +800,12 @@ static bool remove_directory_tree(const char* path)
  */
 static bool confirm_recursive_delete(const char* path)
 {
+    if (executing_from_gui_terminal)
+    {
+        console_write("Interactive confirmation is unavailable in A-Shell. Run this command in the native terminal.\n");
+        return false;
+    }
+
     console_write("Directory is not empty.\n");
     console_write("Delete all contents of '");
     console_write(path);
@@ -1386,7 +1393,11 @@ static void shell_execute(
     }
     else if (shell_starts_with(command, "./"))
     {
-        if (!execute_program(command + 2, false))
+        if (executing_from_gui_terminal)
+        {
+            console_write("Launching another A2EX program from A-Shell is unavailable until process isolation is implemented.\n");
+        }
+        else if (!execute_program(command + 2, false))
         {
             print_status(
                 ATL2S::A2FS::Status::FILE_NOT_FOUND
@@ -1410,7 +1421,11 @@ static void shell_execute(
     }
     else if (command[0])
     {
-        if (!execute_named_app(command))
+        if (executing_from_gui_terminal)
+        {
+            console_write("Launching another A2EX program from A-Shell is unavailable until process isolation is implemented.\n");
+        }
+        else if (!execute_named_app(command))
         {
             console_write("Unknown command: ");
             console_write(command);
@@ -1435,8 +1450,10 @@ uint64_t shell_execute_from_app(const char* input, char* output, uint64_t capaci
 
     console_capture_begin(output, static_cast<uint32_t>(
         capacity > 0xFFFFFFFFULL ? 0xFFFFFFFFu : capacity));
+    executing_from_gui_terminal = true;
     shell_execute(command, active_about, active_version,
                   active_halt, active_reboot);
+    executing_from_gui_terminal = false;
     return console_capture_end();
 }
 
