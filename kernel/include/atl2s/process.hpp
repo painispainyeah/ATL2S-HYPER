@@ -5,6 +5,14 @@
 
 namespace ATL2S::Process
 {
+    struct ProcessInfo
+    {
+        uint64_t pid;
+        uint32_t state;
+        char name[24];
+        uint32_t reserved;
+    };
+
     bool initialize_scheduler();
     void start_scheduler();
 
@@ -17,6 +25,8 @@ namespace ATL2S::Process
 
     Arch::AddressSpace* current_address_space();
     uint64_t current_pid();
+    uint64_t snapshot(ProcessInfo* output, uint64_t capacity);
+    int64_t terminate(uint64_t pid);
 }
 
 extern "C"
