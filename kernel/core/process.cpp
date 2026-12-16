@@ -368,11 +368,13 @@ uint64_t* process_exit_from_syscall()
 {
     using namespace ATL2S::Process;
 
-    if (current)
-    {
-        current->state = State::ZOMBIE;
-        current = nullptr;
-    }
+    // A null current process means the legacy synchronous Ring 3 runner
+    // owns this transition; its assembly trampoline restores the old stack.
+    if (!current)
+        return nullptr;
+
+    current->state = State::ZOMBIE;
+    current = nullptr;
 
     // The exiting process is still executing on its kernel stack. Reap it
     // only after the scheduler has switched to a different stack.
