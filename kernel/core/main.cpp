@@ -39,7 +39,7 @@ void kernel_main(A2BootInfo* boot)
 {
     console_init(boot);
     if (!mouse_init())
-        console_write("[INPUT] PS/2 mouse unavailable; keyboard remains active.\\n");
+        console_write("[INPUT] PS/2 mouse unavailable; keyboard remains active.");
 
     console_write("ATL2S HYPER kernel 0.2.0-dev\n");
     console_write("A2BP boot handoff received.\n\n");
