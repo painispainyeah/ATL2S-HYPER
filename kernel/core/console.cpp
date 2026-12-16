@@ -448,14 +448,14 @@ void console_put(char c)
 
     erase_cursor();
 
-    if (c == '\r')
+        if (c == 13)
     {
         cx = 0;
         draw_cursor();
         return;
     }
 
-    if (c == '\n')
+        if (c == 10)
     {
         cx = 0;
 
@@ -579,14 +579,14 @@ void console_draw_text(
     {
         const char c = *text++;
 
-        if (c == '\\n')
+        if (c == 10)
         {
             x = origin_x;
             y += 18;
             continue;
         }
 
-        if (c == '\\r')
+        if (c == 13)
         {
             x = origin_x;
             continue;
