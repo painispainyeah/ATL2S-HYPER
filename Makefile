@@ -103,6 +103,12 @@ $(BUILD)/main.o: kernel/core/main.cpp | $(BUILD)
 $(BUILD)/console.o: kernel/core/console.cpp | $(BUILD)
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
+$(BUILD)/process.o: kernel/core/process.cpp kernel/include/atl2s/process.hpp kernel/include/atl2s/address_space.hpp | $(BUILD)
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
+$(BUILD)/physical_memory.o: kernel/core/physical_memory.cpp kernel/include/atl2s/physical_memory.hpp kernel/include/atl2s/boot_info.hpp | $(BUILD)
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
 $(BUILD)/keyboard.o: drivers/keyboard.cpp | $(BUILD)
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
@@ -150,6 +156,9 @@ $(BUILD)/isr.o: kernel/arch/x86_64/isr.S | $(BUILD)
 $(BUILD)/ring3.o: kernel/arch/x86_64/ring3.cpp | $(BUILD)
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
+$(BUILD)/address_space.o: kernel/arch/x86_64/address_space.cpp kernel/include/atl2s/address_space.hpp kernel/include/atl2s/physical_memory.hpp | $(BUILD)
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
 $(BUILD)/syscall.o: kernel/arch/x86_64/syscall.cpp | $(BUILD)
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
@@ -170,6 +179,8 @@ $(BUILD)/HYPER.KRN: \
         $(BUILD)/entry.o \
         $(BUILD)/main.o \
         $(BUILD)/console.o \
+        $(BUILD)/physical_memory.o \
+        $(BUILD)/process.o \
         $(BUILD)/keyboard.o \
         $(BUILD)/mouse.o \
         $(BUILD)/shell.o \
@@ -183,6 +194,7 @@ $(BUILD)/HYPER.KRN: \
         $(BUILD)/gdt_load.o \
         $(BUILD)/isr.o \
         $(BUILD)/ring3.o \
+        $(BUILD)/address_space.o \
         $(BUILD)/syscall.o \
         $(BUILD)/syscall_entry.o \
         $(BUILD)/ring3_enter.o \

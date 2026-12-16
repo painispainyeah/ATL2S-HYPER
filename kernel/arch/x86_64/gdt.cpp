@@ -130,6 +130,20 @@ bool is_initialized() {
     return initialized;
 }
 
+uint64_t kernel_stack_top()
+{
+    return reinterpret_cast<uint64_t>(
+        ring0_stack + sizeof(ring0_stack)
+    );
+}
+
+void set_kernel_stack(uint64_t stack_top)
+{
+    // TSS.RSP0 is consumed by the CPU on every Ring 3 -> Ring 0 transition.
+    // All process address spaces map this virtual stack window privately.
+    tss.rsp0 = stack_top;
+}
+
 [[noreturn]]
 void halt() {
 

@@ -5,9 +5,26 @@
 #include "../../../system/shell/shell.hpp"
 #include "../../drivers/storage/a2fs.hpp"
 #include "atl2s/keyboard.hpp"
+#include "atl2s/address_space.hpp"
+#include "atl2s/process.hpp"
 #include "../../../drivers/mouse.hpp"
 
 static constexpr uint64_t USER_BASE = 0x40000000ULL;
+
+// Batched A-Shell drawing ABI. Keep in sync with ashell.cpp.
+struct UserDrawCommand
+{
+    uint32_t type;   // 1 = rectangle, 2 = text
+    uint32_t x;
+    uint32_t y;
+    uint32_t width;
+    uint32_t height;
+    uint32_t color;
+    char text[96];
+};
+
+static constexpr uint64_t MAX_DRAW_COMMANDS = 2048;
+
 
 /*
  * User image: 0x40000000 - 0x41000000 (16 MiB)
@@ -47,13 +64,15 @@ static bool valid_user_range(
     uint64_t length
 )
 {
+    if (auto* space = ATL2S::Process::current_address_space())
+        return ATL2S::Arch::address_space_user_range(
+            space, pointer, length
+        );
+
+    // Compatibility path for the legacy single-process Ring 3 test runner.
     if (pointer < USER_BASE || pointer > USER_END)
         return false;
-
-    if (length > USER_END - pointer)
-        return false;
-
-    return true;
+    return length <= USER_END - pointer;
 }
 
 static bool copy_user_path(
@@ -451,6 +470,158 @@ void arch_syscall_handler(SyscallFrame* frame)
                 reinterpret_cast<char*>(frame->rsi),
                 frame->rdx
             );
+            return;
+        }
+
+        // 18: Execute a batch of A-Shell drawing commands.
+        // RDI=UserDrawCommand[], RSI=count. Commands are validated before use.
+        case 18:
+        {
+            const uint64_t count = frame->rsi;
+            if (count == 0 || count > MAX_DRAW_COMMANDS ||
+                count > UINT64_MAX / sizeof(UserDrawCommand))
+            {
+                frame->rax = static_cast<uint64_t>(-22);
+                return;
+            }
+
+            const uint64_t bytes = count * sizeof(UserDrawCommand);
+            if (!valid_user_range(frame->rdi, bytes))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+
+            const auto* commands =
+                reinterpret_cast<const UserDrawCommand*>(frame->rdi);
+
+            for (uint64_t i = 0; i < count; ++i)
+            {
+                const UserDrawCommand& command = commands[i];
+
+                if (command.type == 1)
+                {
+                    console_fill_rect(
+                        command.x, command.y,
+                        command.width, command.height,
+                        command.color
+                    );
+                }
+                else if (command.type == 2)
+                {
+                    char label[96];
+                    bool terminated = false;
+                    for (uint64_t j = 0; j < sizeof(label); ++j)
+                    {
+                        label[j] = command.text[j];
+                        if (label[j] == 0)
+                        {
+                            terminated = true;
+                            break;
+                        }
+                    }
+
+                    if (!terminated)
+                    {
+                        frame->rax = static_cast<uint64_t>(-14);
+                        return;
+                    }
+
+                    console_draw_text(
+                        label, command.x, command.y, command.color
+                    );
+                }
+                else
+                {
+                    frame->rax = static_cast<uint64_t>(-22);
+                    return;
+                }
+            }
+
+            frame->rax = count;
+            return;
+        }
+
+        // 19: Spawn an independent process from an ELF image in user memory.
+        // RDI=image, RSI=image_size. The image is copied into private pages.
+        case 19:
+        {
+            if (!frame->rsi || !valid_user_range(frame->rdi, frame->rsi))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+
+            frame->rax = static_cast<uint64_t>(
+                ATL2S::Process::spawn_user_elf(
+                    reinterpret_cast<const uint8_t*>(frame->rdi),
+                    frame->rsi
+                )
+            );
+            return;
+        }
+
+        // 20: Copy a bounded process snapshot to user memory.
+        // RDI=ProcessInfo array, RSI=capacity. State 1=runnable, 2=running.
+        case 20:
+        {
+            const uint64_t capacity = frame->rsi;
+            if (!capacity || capacity > 16 ||
+                !valid_user_range(
+                    frame->rdi,
+                    capacity * sizeof(ATL2S::Process::ProcessInfo)))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+
+            ATL2S::Process::ProcessInfo snapshot[16] = {};
+            const uint64_t count =
+                ATL2S::Process::snapshot(snapshot, capacity);
+            auto* output =
+                reinterpret_cast<ATL2S::Process::ProcessInfo*>(frame->rdi);
+
+            for (uint64_t i = 0; i < count; ++i)
+            {
+                output[i].pid = snapshot[i].pid;
+                output[i].state = snapshot[i].state;
+                for (unsigned j = 0; j < sizeof(output[i].name); ++j)
+                    output[i].name[j] = snapshot[i].name[j];
+                output[i].reserved = 0;
+            }
+
+            frame->rax = count;
+            return;
+        }
+
+        // 21: Terminate a process by PID. A process may terminate itself.
+        case 21:
+        {
+            const int64_t result =
+                ATL2S::Process::terminate(frame->rdi);
+
+            if (result == 1)
+            {
+                ring3_exit_code = EXIT_CODE_ABORTED;
+                frame->rax = SYSCALL_EXIT_MAGIC;
+                return;
+            }
+
+            frame->rax = static_cast<uint64_t>(result);
+            return;
+        }
+
+        // 22: Update the kernel-composited mouse pointer overlay.
+        // RDI=x, RSI=y, RDX=scale (1 or 2), RCX=visible.
+        case 22:
+        {
+            console_set_mouse_cursor(
+                static_cast<uint32_t>(frame->rdi),
+                static_cast<uint32_t>(frame->rsi),
+                static_cast<uint32_t>(frame->rdx),
+                frame->rcx != 0
+            );
+            frame->rax = 0;
             return;
         }
 

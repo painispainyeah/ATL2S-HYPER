@@ -6,6 +6,8 @@
 
 .extern arch_syscall_handler
 .extern ring3_saved_kernel_rsp
+.extern process_exit_from_syscall
+.extern process_next_cr3
 
 .set SYSCALL_EXIT_MAGIC, 0xA2E0000000000001
 
@@ -41,6 +43,8 @@ isr128:
     movw $0x10, %ax
     movw %ax, %ds
     movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
 
     andq $-16, %rsp
     call arch_syscall_handler
@@ -63,6 +67,8 @@ isr128:
     movw $0x1B, %ax
     movw %ax, %ds
     movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
 
     popq %r15
     popq %r14
@@ -86,22 +92,58 @@ isr128:
 syscall_exit:
 
     /*
-     * We are already executing in Ring 0.
-     * Do not attempt an artificial IRETQ transition.
+     * Process exit is a scheduler transition, not a return to the C++
+     * function that happened to launch the process. The scheduler chooses
+     * another process (or the saved kernel idle context) and returns its
+     * interrupt frame.
      */
 
-    movw $0x10, %ax
+    movq %rsp, %rdi
+    andq $-16, %rsp
+    call process_exit_from_syscall
+
+    testq %rax, %rax
+    jz 1f
+
+    movq %rax, %r12
+    movq process_next_cr3(%rip), %rdx
+    movq %rdx, %cr3
+    movq %r12, %rsp
+
+    movw $0x1B, %ax
     movw %ax, %ds
     movw %ax, %es
     movw %ax, %fs
     movw %ax, %gs
 
-    /* Restore the kernel stack from before entering Ring 3. */
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %r11
+    popq %r10
+    popq %r9
+    popq %r8
 
+    popq %rdi
+    popq %rsi
+    popq %rbp
+    popq %rdx
+    popq %rcx
+    popq %rbx
+    popq %rax
+
+    addq $16, %rsp
+    iretq
+
+1:
+    /* Compatibility for the original synchronous Ring 3 test runner. */
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
     movq ring3_saved_kernel_rsp(%rip), %rsp
-
-    /* Return to the original C++ caller. */
-
     ret
 
 .size isr128, .-isr128

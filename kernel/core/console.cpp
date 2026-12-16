@@ -354,32 +354,98 @@ static void pixel_backbuffer(unsigned x, unsigned y, uint32_t color)
     mark_dirty(x, y);
 }
 
-void console_present()
+static uint32_t mouse_cursor_x = 0;
+static uint32_t mouse_cursor_y = 0;
+static uint32_t mouse_cursor_scale = 1;
+static bool mouse_cursor_visible = false;
+static uint32_t old_mouse_cursor_x = 0;
+static uint32_t old_mouse_cursor_y = 0;
+static uint32_t old_mouse_cursor_scale = 1;
+static bool old_mouse_cursor_visible = false;
+static bool mouse_cursor_dirty = false;
+
+static void restore_mouse_cursor_background()
 {
-    if (!fb || W > BACKBUFFER_WIDTH || H > BACKBUFFER_HEIGHT ||
-        !dirty_valid)
+    if (!old_mouse_cursor_visible || !fb)
         return;
 
+    const uint32_t right = old_mouse_cursor_x + 10 * old_mouse_cursor_scale;
+    const uint32_t bottom = old_mouse_cursor_y + 18 * old_mouse_cursor_scale;
+    const uint32_t x_end = right < W ? right : W;
+    const uint32_t y_end = bottom < H ? bottom : H;
     const unsigned stride = P / 4;
-    const unsigned width = dirty_right - dirty_left;
 
-    /*
-     * Only copy rows touched since the previous present. The
-     * destination is volatile because it is device framebuffer
-     * memory, so use a tight row loop rather than memcpy.
-     */
-    for (unsigned y = dirty_top; y < dirty_bottom; ++y)
+    for (uint32_t y = old_mouse_cursor_y; y < y_end; ++y)
     {
-        volatile uint32_t* destination =
-            fb + y * stride + dirty_left;
-        const uint32_t* source =
-            backbuffer + y * BACKBUFFER_WIDTH + dirty_left;
-
-        for (unsigned x = 0; x < width; ++x)
+        volatile uint32_t* destination = fb + y * stride;
+        const uint32_t* source = backbuffer + y * BACKBUFFER_WIDTH;
+        for (uint32_t x = old_mouse_cursor_x; x < x_end; ++x)
             destination[x] = source[x];
     }
+}
 
-    dirty_valid = false;
+static void draw_mouse_pointer()
+{
+    if (!mouse_cursor_visible || !fb)
+        return;
+
+    const uint32_t scale = mouse_cursor_scale;
+    const uint32_t x = mouse_cursor_x;
+    const uint32_t y = mouse_cursor_y;
+
+    const auto fill = [](uint32_t left, uint32_t top,
+                         uint32_t width, uint32_t height, uint32_t color)
+    {
+        for (uint32_t py = top; py < top + height; ++py)
+            for (uint32_t px = left; px < left + width; ++px)
+                pixel(px, py, color);
+    };
+
+    fill(x, y, 2 * scale, 18 * scale, 0x000000);
+    fill(x, y, 10 * scale, 2 * scale, 0x000000);
+    fill(x + 2 * scale, y + 3 * scale, 2 * scale, 9 * scale, 0xFFFFFF);
+    fill(x + 4 * scale, y + 5 * scale, 2 * scale, 8 * scale, 0xFFFFFF);
+    fill(x + 6 * scale, y + 7 * scale, 2 * scale, 6 * scale, 0xFFFFFF);
+}
+
+void console_present()
+{
+    if (!fb || W > BACKBUFFER_WIDTH || H > BACKBUFFER_HEIGHT)
+        return;
+
+    const bool scene_dirty = dirty_valid;
+    if (scene_dirty)
+    {
+        const unsigned stride = P / 4;
+        const unsigned width = dirty_right - dirty_left;
+
+        // Copy only rows touched since the previous present.
+        for (unsigned y = dirty_top; y < dirty_bottom; ++y)
+        {
+            volatile uint32_t* destination =
+                fb + y * stride + dirty_left;
+            const uint32_t* source =
+                backbuffer + y * BACKBUFFER_WIDTH + dirty_left;
+
+            for (unsigned x = 0; x < width; ++x)
+                destination[x] = source[x];
+        }
+        dirty_valid = false;
+    }
+
+    // The mouse pointer is an overlay, not part of the backbuffer. Restore
+    // its old rectangle from the scene, then draw it at the new coordinates.
+    if (scene_dirty || mouse_cursor_dirty)
+    {
+        restore_mouse_cursor_background();
+        draw_mouse_pointer();
+
+        old_mouse_cursor_x = mouse_cursor_x;
+        old_mouse_cursor_y = mouse_cursor_y;
+        old_mouse_cursor_scale = mouse_cursor_scale;
+        old_mouse_cursor_visible = mouse_cursor_visible;
+        mouse_cursor_dirty = false;
+    }
 }
 
 static void fill_cell(
@@ -564,6 +630,30 @@ void console_set_cursor(uint32_t x, uint32_t y)
     cy = y;
 
     draw_cursor();
+}
+
+void console_set_mouse_cursor(
+    uint32_t x,
+    uint32_t y,
+    uint32_t scale,
+    bool visible
+)
+{
+    if (scale < 1)
+        scale = 1;
+    if (scale > 2)
+        scale = 2;
+
+    if (W && x >= W)
+        x = W - 1;
+    if (H && y >= H)
+        y = H - 1;
+
+    mouse_cursor_x = x;
+    mouse_cursor_y = y;
+    mouse_cursor_scale = scale;
+    mouse_cursor_visible = visible;
+    mouse_cursor_dirty = true;
 }
 
 uint32_t console_get_columns()

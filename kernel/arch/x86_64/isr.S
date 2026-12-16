@@ -1,7 +1,86 @@
 
 .section .text
 
-.extern arch_exception_handler
+.extern process_exception_interrupt
+.extern process_next_cr3
+
+/*
+ * PIT IRQ0 scheduler entry. The normalized frame matches SyscallFrame's
+ * register-save order, followed by vector/error and the hardware IRET frame.
+ */
+.global isr_timer
+.type isr_timer, @function
+.extern process_timer_interrupt
+.extern process_next_cr3
+
+isr_timer:
+    cli
+    cld
+    pushq $0
+    pushq $32
+
+    pushq %rax
+    pushq %rbx
+    pushq %rcx
+    pushq %rdx
+    pushq %rbp
+    pushq %rsi
+    pushq %rdi
+
+    pushq %r8
+    pushq %r9
+    pushq %r10
+    pushq %r11
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+
+    movq %rsp, %r12
+    movq %rsp, %rdi
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
+    andq $-16, %rsp
+    call process_timer_interrupt
+
+    /* The scheduler returns the next saved frame in RAX. */
+    movq %rax, %r12
+    movq process_next_cr3(%rip), %rdx
+    testq %rdx, %rdx
+    jz 1f
+    movq %rdx, %cr3
+1:
+    testq %r12, %r12
+    jz 2f
+    movq %r12, %rsp
+2:
+    movw $0x1B, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %r11
+    popq %r10
+    popq %r9
+    popq %r8
+
+    popq %rdi
+    popq %rsi
+    popq %rbp
+    popq %rdx
+    popq %rcx
+    popq %rbx
+    popq %rax
+
+    addq $16, %rsp
+    iretq
 
 /* Exceptions without CPU-pushed error codes. */
 
@@ -215,18 +294,71 @@ isr_common:
     cli
     cld
 
-    movq 0(%rsp), %rdi
-    movq 8(%rsp), %rsi
-    movq 16(%rsp), %rdx
-    movq 24(%rsp), %rcx
-    movq 32(%rsp), %r8
+    pushq %rax
+    pushq %rbx
+    pushq %rcx
+    pushq %rdx
+    pushq %rbp
+    pushq %rsi
+    pushq %rdi
 
+    pushq %r8
+    pushq %r9
+    pushq %r10
+    pushq %r11
+    pushq %r12
+    pushq %r13
+    pushq %r14
+    pushq %r15
+
+    movq %rsp, %r12
+    movq %rsp, %rdi
+    movw $0x10, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
     andq $-16, %rsp
-    call arch_exception_handler
+    call process_exception_interrupt
 
-1:
+    testq %rax, %rax
+    jz 3f
+
+    movq %rax, %r12
+    movq process_next_cr3(%rip), %rdx
+    movq %rdx, %cr3
+    movq %r12, %rsp
+
+    movw $0x1B, %ax
+    movw %ax, %ds
+    movw %ax, %es
+    movw %ax, %fs
+    movw %ax, %gs
+
+    popq %r15
+    popq %r14
+    popq %r13
+    popq %r12
+    popq %r11
+    popq %r10
+    popq %r9
+    popq %r8
+
+    popq %rdi
+    popq %rsi
+    popq %rbp
+    popq %rdx
+    popq %rcx
+    popq %rbx
+    popq %rax
+
+    addq $16, %rsp
+    iretq
+
+3:
     cli
+4:
     hlt
-    jmp 1b
+    jmp 4b
 
 .section .note.GNU-stack,"",@progbits

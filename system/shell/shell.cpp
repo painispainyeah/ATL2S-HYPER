@@ -9,6 +9,7 @@
 #include "../../kernel/include/atl2s/keyboard.hpp"
 #include "../../kernel/drivers/storage/a2fs.hpp"
 #include "../../kernel/drivers/storage/ata_pio.hpp"
+#include "../../kernel/include/atl2s/process.hpp"
 
 static char line[256];
 static const char* active_about = "ATL2S HYPER";
@@ -18,7 +19,7 @@ static ShellCallback active_reboot = nullptr;
 static bool executing_from_gui_terminal = false;
 static char file_buffer[4096];
 
-static constexpr uint64_t PROGRAM_BUFFER_SIZE = 256 * 1024;
+static constexpr uint64_t PROGRAM_BUFFER_SIZE = 16ULL * 1024 * 1024;
 
 static uint8_t program_buffer[PROGRAM_BUFFER_SIZE];
 
@@ -29,15 +30,6 @@ static uint8_t program_buffer[PROGRAM_BUFFER_SIZE];
  * Static storage avoids large recursive stack allocations.
  */
 static char delete_paths[128][256];
-
-namespace ATL2S::Arch
-{
-    bool run_user_elf(
-        const uint8_t* elf,
-        uint64_t elf_size,
-        uint64_t* exit_code
-    );
-}
 
 #pragma pack(push, 1)
 
@@ -193,6 +185,82 @@ static void print_number(uint64_t value)
 
     while (count)
         console_put(buffer[--count]);
+}
+
+static bool parse_process_id(const char* text, uint64_t* value)
+{
+    if (!text || !value)
+        return false;
+
+    while (*text == ' ' || *text == '\t')
+        ++text;
+
+    if (*text < '0' || *text > '9')
+        return false;
+
+    uint64_t result = 0;
+    while (*text >= '0' && *text <= '9')
+    {
+        const uint64_t digit = static_cast<uint64_t>(*text - '0');
+        if (result > (UINT64_MAX - digit) / 10)
+            return false;
+        result = result * 10 + digit;
+        ++text;
+    }
+
+    while (*text == ' ' || *text == '\t')
+        ++text;
+
+    if (*text)
+        return false;
+
+    *value = result;
+    return result != 0;
+}
+
+static void execute_process_list()
+{
+    ATL2S::Process::ProcessInfo items[16] = {};
+    const uint64_t count = ATL2S::Process::snapshot(items, 16);
+
+    console_write("PID      STATE     NAME\n");
+    for (uint64_t i = 0; i < count; ++i)
+    {
+        print_number(items[i].pid);
+        console_write("      ");
+        console_write(items[i].state == 2 ? "RUNNING   " : "RUNNABLE  ");
+        console_write(items[i].name);
+        console_put('\n');
+    }
+
+    if (!count)
+        console_write("No user processes are running.\n");
+}
+
+static void execute_process_kill(const char* arguments)
+{
+    uint64_t pid = 0;
+    if (!parse_process_id(arguments, &pid))
+    {
+        console_write("Usage: kill PID\n");
+        return;
+    }
+
+    const int64_t result = ATL2S::Process::terminate(pid);
+    if (result == 0)
+    {
+        console_write("Termination requested for PID ");
+        print_number(pid);
+        console_write(".\n");
+    }
+    else if (result == 1)
+    {
+        console_write("Use EXIT to close the current application.\n");
+    }
+    else
+    {
+        console_write("No such process.\n");
+    }
 }
 
 /* =========================================================
@@ -1116,21 +1184,23 @@ static bool execute_program(
 
     console_write("[A2EX] Validated.\n");
 
-    uint64_t exit_code = 0;
+    const int64_t pid = ATL2S::Process::spawn_kernel_elf(
+        program_buffer + payload_offset,
+        payload_size,
+        filename
+    );
 
-    if (!ATL2S::Arch::run_user_elf(
-            program_buffer + payload_offset,
-            payload_size,
-            &exit_code))
+    if (pid < 0)
     {
-        console_write("[A2EX] Execution failed.\n");
+        console_write("[A2EX] Could not create process. Error ");
+        print_number(static_cast<uint64_t>(-pid));
+        console_write(".\n");
         return true;
     }
 
-    console_write("Program exited with code ");
-    print_number(exit_code);
+    console_write("[A2EX] Started process PID ");
+    print_number(static_cast<uint64_t>(pid));
     console_write(".\n");
-
     return true;
 }
 
@@ -1298,6 +1368,8 @@ static void shell_execute(
             "\n"
             "  ./PROGRAM.a2ex          Execute an A2EX program by path\n"
             "  APPNAME                 Run /src/APPNAME/APPNAME.a2ex\n"
+            "  ps                      List running processes\n"
+            "  kill PID                Terminate another process\n"
             "\n"
             "  halt                    Halt the system\n"
             "  reboot                  Reboot the system\n"
@@ -1393,16 +1465,20 @@ static void shell_execute(
     }
     else if (shell_starts_with(command, "./"))
     {
-        if (executing_from_gui_terminal)
-        {
-            console_write("Launching another A2EX program from A-Shell is unavailable until process isolation is implemented.\n");
-        }
-        else if (!execute_program(command + 2, false))
+        if (!execute_program(command + 2, false))
         {
             print_status(
                 ATL2S::A2FS::Status::FILE_NOT_FOUND
             );
         }
+    }
+    else if (shell_equal(command, "ps"))
+    {
+        execute_process_list();
+    }
+    else if (shell_starts_with(command, "kill "))
+    {
+        execute_process_kill(command + 5);
     }
     else if (shell_equal(command, "halt"))
     {
@@ -1421,11 +1497,7 @@ static void shell_execute(
     }
     else if (command[0])
     {
-        if (executing_from_gui_terminal)
-        {
-            console_write("Launching another A2EX program from A-Shell is unavailable until process isolation is implemented.\n");
-        }
-        else if (!execute_named_app(command))
+        if (!execute_named_app(command))
         {
             console_write("Unknown command: ");
             console_write(command);
@@ -1494,6 +1566,10 @@ void shell_run(
 
             line[length] = 0;
 
+            // A2FS and shell command handlers currently use shared kernel
+            // state. Keep the kernel command transaction atomic while user
+            // processes are preemptively scheduled between commands.
+            __asm__ __volatile__("cli" ::: "memory");
             shell_execute(
                 line,
                 about,
@@ -1504,6 +1580,7 @@ void shell_run(
 
             length = 0;
             shell_prompt(edition);
+            __asm__ __volatile__("sti" ::: "memory");
         }
         else if (c == '\b')
         {
