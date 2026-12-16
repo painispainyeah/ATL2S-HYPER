@@ -5,6 +5,8 @@
 #include "../../../system/shell/shell.hpp"
 #include "../../drivers/storage/a2fs.hpp"
 #include "atl2s/keyboard.hpp"
+#include "atl2s/address_space.hpp"
+#include "atl2s/process.hpp"
 #include "../../../drivers/mouse.hpp"
 
 static constexpr uint64_t USER_BASE = 0x40000000ULL;
@@ -62,13 +64,15 @@ static bool valid_user_range(
     uint64_t length
 )
 {
+    if (auto* space = ATL2S::Process::current_address_space())
+        return ATL2S::Arch::address_space_user_range(
+            space, pointer, length
+        );
+
+    // Compatibility path for the legacy single-process Ring 3 test runner.
     if (pointer < USER_BASE || pointer > USER_END)
         return false;
-
-    if (length > USER_END - pointer)
-        return false;
-
-    return true;
+    return length <= USER_END - pointer;
 }
 
 static bool copy_user_path(
@@ -535,6 +539,25 @@ void arch_syscall_handler(SyscallFrame* frame)
             }
 
             frame->rax = count;
+            return;
+        }
+
+        // 19: Spawn an independent process from an ELF image in user memory.
+        // RDI=image, RSI=image_size. The image is copied into private pages.
+        case 19:
+        {
+            if (!frame->rsi || !valid_user_range(frame->rdi, frame->rsi))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+
+            frame->rax = static_cast<uint64_t>(
+                ATL2S::Process::spawn_user_elf(
+                    reinterpret_cast<const uint8_t*>(frame->rdi),
+                    frame->rsi
+                )
+            );
             return;
         }
 
