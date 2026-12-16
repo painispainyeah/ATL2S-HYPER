@@ -5,6 +5,7 @@
 #include "atl2s/physical_memory.hpp"
 #include "atl2s/arch.hpp"
 #include "console.hpp"
+#include "atl2s/compositor.hpp"
 
 extern "C" [[noreturn]] void arch_exception_handler(
     uint64_t, uint64_t, uint64_t, uint64_t, uint64_t
@@ -168,6 +169,7 @@ namespace ATL2S::Process
             if (process.state != State::ZOMBIE || &process == current)
                 continue;
 
+            ATL2S::Compositor::destroy_window(process.pid);
             Arch::address_space_destroy(&process.address_space);
             process.pid = 0;
             process.saved_frame = nullptr;
@@ -239,6 +241,19 @@ namespace ATL2S::Process
     uint64_t current_pid()
     {
         return current ? current->pid : 0;
+    }
+
+    bool is_desktop_shell()
+    {
+        if (!current) return false;
+        for (unsigned i = 0; current->name[i]; ++i)
+        {
+            if (current->name[i] == 'a' && current->name[i + 1] == 's' &&
+                current->name[i + 2] == 'h' && current->name[i + 3] == 'e' &&
+                current->name[i + 4] == 'l' && current->name[i + 5] == 'l')
+                return true;
+        }
+        return false;
     }
 
     uint64_t snapshot(ProcessInfo* output, uint64_t capacity)
@@ -339,6 +354,15 @@ namespace ATL2S::Process
             Arch::PROCESS_KERNEL_STACK_TOP - sizeof(InterruptFrame)
         );
         copy_name(process->name, name ? name : "application");
+        if (!ATL2S::Compositor::create_window(process->pid, process->name))
+        {
+            Arch::address_space_destroy(&process->address_space);
+            process->state = State::FREE;
+            process->pid = 0;
+            process->saved_frame = nullptr;
+            process->name[0] = 0;
+            return -12;
+        }
         process->state = State::RUNNABLE;
 
         return static_cast<int64_t>(process->pid);
