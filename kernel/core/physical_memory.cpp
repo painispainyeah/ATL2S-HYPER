@@ -83,9 +83,17 @@ namespace ATL2S::Memory
             const uint8_t* descriptor = map + i * boot->descriptor_size;
             uint32_t type;
             uint64_t physical_start, page_count;
-            __builtin_memcpy(&type, descriptor, sizeof(type));
-            __builtin_memcpy(&physical_start, descriptor + 8, sizeof(physical_start));
-            __builtin_memcpy(&page_count, descriptor + 24, sizeof(page_count));
+            type = static_cast<uint32_t>(descriptor[0]) |
+                   (static_cast<uint32_t>(descriptor[1]) << 8) |
+                   (static_cast<uint32_t>(descriptor[2]) << 16) |
+                   (static_cast<uint32_t>(descriptor[3]) << 24);
+            physical_start = 0;
+            page_count = 0;
+            for (unsigned byte = 0; byte < 8; ++byte)
+            {
+                physical_start |= static_cast<uint64_t>(descriptor[8 + byte]) << (byte * 8);
+                page_count |= static_cast<uint64_t>(descriptor[24 + byte]) << (byte * 8);
+            }
 
             if (type != EFI_CONVENTIONAL_MEMORY || !page_count ||
                 physical_start >= MAX_PHYSICAL)
