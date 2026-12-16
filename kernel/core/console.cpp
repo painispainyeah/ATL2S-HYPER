@@ -278,13 +278,61 @@ static constexpr unsigned BACKBUFFER_WIDTH = 1920;
 static constexpr unsigned BACKBUFFER_HEIGHT = 1080;
 static uint32_t backbuffer[BACKBUFFER_WIDTH * BACKBUFFER_HEIGHT];
 
+/*
+ * GOP format 0 stores R, G, B, Reserved bytes in memory.
+ * On little-endian x86, a 0x00RRGGBB value is laid out as
+ * B, G, R, 00, so format 0 requires an R/B swap.
+ *
+ * GOP format 1 stores B, G, R, Reserved bytes in memory,
+ * which already matches the byte layout of 0x00RRGGBB.
+ *
+ * PixelBitMask and PixelBltOnly are not handled by this
+ * simple 32-bit framebuffer path.
+ */
 static uint32_t convert_pixel(uint32_t color)
 {
-    if (F == 1)
+    if (F == 0)
         color = (color & 0xFF00FF00u) |
                 ((color & 0x000000FFu) << 16) |
                 ((color & 0x00FF0000u) >> 16);
     return color;
+}
+
+/* Track the smallest rectangle that contains all pending changes. */
+static bool dirty_valid = false;
+static unsigned dirty_left = 0;
+static unsigned dirty_top = 0;
+static unsigned dirty_right = 0;
+static unsigned dirty_bottom = 0;
+
+static void mark_dirty(unsigned x, unsigned y)
+{
+    if (!dirty_valid)
+    {
+        dirty_left = x;
+        dirty_top = y;
+        dirty_right = x + 1;
+        dirty_bottom = y + 1;
+        dirty_valid = true;
+        return;
+    }
+
+    if (x < dirty_left) dirty_left = x;
+    if (y < dirty_top) dirty_top = y;
+    if (x + 1 > dirty_right) dirty_right = x + 1;
+    if (y + 1 > dirty_bottom) dirty_bottom = y + 1;
+}
+
+static void mark_full_dirty()
+{
+    if (!W || !H || W > BACKBUFFER_WIDTH || H > BACKBUFFER_HEIGHT)
+        return;
+
+    dirty_left = 0;
+    dirty_top = 0;
+    dirty_right = W;
+    dirty_bottom = H;
+    dirty_valid = true;
 }
 
 static void pixel(unsigned x, unsigned y, uint32_t color)
@@ -301,16 +349,37 @@ static void pixel_backbuffer(unsigned x, unsigned y, uint32_t color)
         pixel(x, y, color);
         return;
     }
+
     backbuffer[y * BACKBUFFER_WIDTH + x] = convert_pixel(color);
+    mark_dirty(x, y);
 }
 
 void console_present()
 {
-    if (!fb || W > BACKBUFFER_WIDTH || H > BACKBUFFER_HEIGHT) return;
+    if (!fb || W > BACKBUFFER_WIDTH || H > BACKBUFFER_HEIGHT ||
+        !dirty_valid)
+        return;
+
     const unsigned stride = P / 4;
-    for (unsigned y = 0; y < H; ++y)
-        for (unsigned x = 0; x < W; ++x)
-            fb[y * stride + x] = backbuffer[y * BACKBUFFER_WIDTH + x];
+    const unsigned width = dirty_right - dirty_left;
+
+    /*
+     * Only copy rows touched since the previous present. The
+     * destination is volatile because it is device framebuffer
+     * memory, so use a tight row loop rather than memcpy.
+     */
+    for (unsigned y = dirty_top; y < dirty_bottom; ++y)
+    {
+        volatile uint32_t* destination =
+            fb + y * stride + dirty_left;
+        const uint32_t* source =
+            backbuffer + y * BACKBUFFER_WIDTH + dirty_left;
+
+        for (unsigned x = 0; x < width; ++x)
+            destination[x] = source[x];
+    }
+
+    dirty_valid = false;
 }
 
 static void fill_cell(
@@ -422,6 +491,17 @@ void console_init(const A2BootInfo* boot_info)
         F = boot_info->framebuffer_format;
     }
 
+    if (W <= BACKBUFFER_WIDTH && H <= BACKBUFFER_HEIGHT)
+    {
+        for (unsigned y = 0; y < H; ++y)
+        {
+            uint32_t* row = backbuffer + y * BACKBUFFER_WIDTH;
+            for (unsigned x = 0; x < W; ++x)
+                row[x] = convert_pixel(BACKGROUND);
+        }
+        mark_full_dirty();
+    }
+
     console_clear();
 }
 
@@ -437,10 +517,24 @@ void console_clear()
 
     if (fb)
     {
+        const uint32_t background_pixel = convert_pixel(BACKGROUND);
+
         for (unsigned y = 0; y < H; ++y)
         {
+            volatile uint32_t* row = fb + y * (P / 4);
             for (unsigned x = 0; x < W; ++x)
-                pixel(x, y, BACKGROUND);
+                row[x] = background_pixel;
+        }
+
+        if (W <= BACKBUFFER_WIDTH && H <= BACKBUFFER_HEIGHT)
+        {
+            for (unsigned y = 0; y < H; ++y)
+            {
+                uint32_t* row = backbuffer + y * BACKBUFFER_WIDTH;
+                for (unsigned x = 0; x < W; ++x)
+                    row[x] = background_pixel;
+            }
+            mark_full_dirty();
         }
     }
 
@@ -592,9 +686,31 @@ void console_fill_rect(
     if (right > W) right = W;
     if (bottom > H) bottom = H;
 
+    if (W > BACKBUFFER_WIDTH || H > BACKBUFFER_HEIGHT)
+    {
+        const uint32_t converted = convert_pixel(color);
+        const unsigned stride = P / 4;
+
+        for (uint32_t py = y; py < bottom; ++py)
+        {
+            volatile uint32_t* row = fb + py * stride;
+            for (uint32_t px = x; px < right; ++px)
+                row[px] = converted;
+        }
+        return;
+    }
+
+    const uint32_t converted = convert_pixel(color);
     for (uint32_t py = y; py < bottom; ++py)
+    {
+        uint32_t* row = backbuffer + py * BACKBUFFER_WIDTH;
         for (uint32_t px = x; px < right; ++px)
-            pixel_backbuffer(px, py, color);
+            row[px] = converted;
+    }
+
+    mark_dirty(x, y);
+    mark_dirty(static_cast<unsigned>(right - 1),
+               static_cast<unsigned>(bottom - 1));
 }
 
 static void draw_color(
