@@ -246,7 +246,7 @@ namespace ATL2S::Process
     bool is_desktop_shell()
     {
         if (!current) return false;
-        for (unsigned i = 0; current->name[i]; ++i)
+        for (unsigned i = 0; i + 5 < sizeof(current->name) && current->name[i]; ++i)
         {
             if (current->name[i] == 'a' && current->name[i + 1] == 's' &&
                 current->name[i + 2] == 'h' && current->name[i + 3] == 'e' &&
