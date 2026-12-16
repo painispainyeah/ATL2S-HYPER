@@ -22,3 +22,21 @@ void console_fill_rect(uint32_t x, uint32_t y, uint32_t width, uint32_t height, 
 void console_draw_text(const char* text, uint32_t x, uint32_t y, uint32_t color);
 uint32_t console_get_width();
 uint32_t console_get_height();
+
+/* Per-process surfaces. Pixel pages are kernel-owned physical frames. */
+void console_surface_fill_rect(
+    const uint64_t* pages, uint32_t page_count,
+    uint32_t surface_width, uint32_t surface_height,
+    uint32_t x, uint32_t y, uint32_t width, uint32_t height,
+    uint32_t color
+);
+void console_surface_draw_text(
+    const uint64_t* pages, uint32_t page_count,
+    uint32_t surface_width, uint32_t surface_height,
+    const char* text, uint32_t x, uint32_t y, uint32_t color
+);
+void console_blit_surface(
+    const uint64_t* pages, uint32_t page_count,
+    uint32_t surface_width, uint32_t surface_height,
+    uint32_t x, uint32_t y
+);
