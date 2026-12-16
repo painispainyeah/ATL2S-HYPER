@@ -9,6 +9,7 @@
 #include "../../kernel/include/atl2s/keyboard.hpp"
 #include "../../kernel/drivers/storage/a2fs.hpp"
 #include "../../kernel/drivers/storage/ata_pio.hpp"
+#include "../../kernel/include/atl2s/process.hpp"
 
 static char line[256];
 static const char* active_about = "ATL2S HYPER";
@@ -18,7 +19,7 @@ static ShellCallback active_reboot = nullptr;
 static bool executing_from_gui_terminal = false;
 static char file_buffer[4096];
 
-static constexpr uint64_t PROGRAM_BUFFER_SIZE = 256 * 1024;
+static constexpr uint64_t PROGRAM_BUFFER_SIZE = 16ULL * 1024 * 1024;
 
 static uint8_t program_buffer[PROGRAM_BUFFER_SIZE];
 
@@ -29,15 +30,6 @@ static uint8_t program_buffer[PROGRAM_BUFFER_SIZE];
  * Static storage avoids large recursive stack allocations.
  */
 static char delete_paths[128][256];
-
-namespace ATL2S::Arch
-{
-    bool run_user_elf(
-        const uint8_t* elf,
-        uint64_t elf_size,
-        uint64_t* exit_code
-    );
-}
 
 #pragma pack(push, 1)
 
@@ -1116,21 +1108,23 @@ static bool execute_program(
 
     console_write("[A2EX] Validated.\n");
 
-    uint64_t exit_code = 0;
+    const int64_t pid = ATL2S::Process::spawn_kernel_elf(
+        program_buffer + payload_offset,
+        payload_size,
+        filename
+    );
 
-    if (!ATL2S::Arch::run_user_elf(
-            program_buffer + payload_offset,
-            payload_size,
-            &exit_code))
+    if (pid < 0)
     {
-        console_write("[A2EX] Execution failed.\n");
+        console_write("[A2EX] Could not create process. Error ");
+        print_number(static_cast<uint64_t>(-pid));
+        console_write(".\\n");
         return true;
     }
 
-    console_write("Program exited with code ");
-    print_number(exit_code);
-    console_write(".\n");
-
+    console_write("[A2EX] Started process PID ");
+    print_number(static_cast<uint64_t>(pid));
+    console_write(".\\n");
     return true;
 }
 
@@ -1393,11 +1387,7 @@ static void shell_execute(
     }
     else if (shell_starts_with(command, "./"))
     {
-        if (executing_from_gui_terminal)
-        {
-            console_write("Launching another A2EX program from A-Shell is unavailable until process isolation is implemented.\n");
-        }
-        else if (!execute_program(command + 2, false))
+        if (!execute_program(command + 2, false))
         {
             print_status(
                 ATL2S::A2FS::Status::FILE_NOT_FOUND
@@ -1421,11 +1411,7 @@ static void shell_execute(
     }
     else if (command[0])
     {
-        if (executing_from_gui_terminal)
-        {
-            console_write("Launching another A2EX program from A-Shell is unavailable until process isolation is implemented.\n");
-        }
-        else if (!execute_named_app(command))
+        if (!execute_named_app(command))
         {
             console_write("Unknown command: ");
             console_write(command);
@@ -1494,6 +1480,10 @@ void shell_run(
 
             line[length] = 0;
 
+            // A2FS and shell command handlers currently use shared kernel
+            // state. Keep the kernel command transaction atomic while user
+            // processes are preemptively scheduled between commands.
+            __asm__ __volatile__("cli" ::: "memory");
             shell_execute(
                 line,
                 about,
@@ -1501,6 +1491,7 @@ void shell_run(
                 halt,
                 reboot
             );
+            __asm__ __volatile__("sti" ::: "memory");
 
             length = 0;
             shell_prompt(edition);
