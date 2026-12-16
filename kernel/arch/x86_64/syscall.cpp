@@ -582,7 +582,13 @@ void arch_syscall_handler(SyscallFrame* frame)
                 reinterpret_cast<ATL2S::Process::ProcessInfo*>(frame->rdi);
 
             for (uint64_t i = 0; i < count; ++i)
-                output[i] = snapshot[i];
+            {
+                output[i].pid = snapshot[i].pid;
+                output[i].state = snapshot[i].state;
+                for (unsigned j = 0; j < sizeof(output[i].name); ++j)
+                    output[i].name[j] = snapshot[i].name[j];
+                output[i].reserved = 0;
+            }
 
             frame->rax = count;
             return;
