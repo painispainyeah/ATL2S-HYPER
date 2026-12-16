@@ -153,6 +153,9 @@ $(BUILD)/isr.o: kernel/arch/x86_64/isr.S | $(BUILD)
 $(BUILD)/ring3.o: kernel/arch/x86_64/ring3.cpp | $(BUILD)
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
+$(BUILD)/address_space.o: kernel/arch/x86_64/address_space.cpp kernel/include/atl2s/address_space.hpp kernel/include/atl2s/physical_memory.hpp | $(BUILD)
+	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
+
 $(BUILD)/syscall.o: kernel/arch/x86_64/syscall.cpp | $(BUILD)
 	$(CXX) $(KERNEL_CXXFLAGS) -c $< -o $@
 
@@ -187,6 +190,7 @@ $(BUILD)/HYPER.KRN: \
         $(BUILD)/gdt_load.o \
         $(BUILD)/isr.o \
         $(BUILD)/ring3.o \
+        $(BUILD)/address_space.o \
         $(BUILD)/syscall.o \
         $(BUILD)/syscall_entry.o \
         $(BUILD)/ring3_enter.o \
