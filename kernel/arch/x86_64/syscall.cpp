@@ -4,6 +4,7 @@
 #include "../../core/console.hpp"
 #include "../../drivers/storage/a2fs.hpp"
 #include "atl2s/keyboard.hpp"
+#include "../../../drivers/mouse.hpp"
 
 static constexpr uint64_t USER_BASE = 0x40000000ULL;
 
@@ -267,6 +268,146 @@ void arch_syscall_handler(SyscallFrame* frame)
         case 8:
         {
             frame->rax = console_get_rows();
+            return;
+        }
+
+        // ------------------------------------------------
+        // 9: Fill a clipped framebuffer rectangle
+        // RDI=x, RSI=y, RDX=width, RCX=height, R8=color (0x00RRGGBB)
+        // ------------------------------------------------
+        case 9:
+        {
+            console_fill_rect(
+                static_cast<uint32_t>(frame->rdi),
+                static_cast<uint32_t>(frame->rsi),
+                static_cast<uint32_t>(frame->rdx),
+                static_cast<uint32_t>(frame->rcx),
+                static_cast<uint32_t>(frame->r8)
+            );
+            frame->rax = 0;
+            return;
+        }
+
+        // ------------------------------------------------
+        // 10: Draw bounded NUL-terminated text
+        // RDI=text, RSI=x, RDX=y, RCX=color
+        // ------------------------------------------------
+        case 10:
+        {
+            char text[256];
+            bool terminated = false;
+
+            if (!valid_user_range(frame->rdi, 1))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+
+            const char* source = reinterpret_cast<const char*>(frame->rdi);
+            for (uint64_t i = 0; i < sizeof(text) - 1; ++i)
+            {
+                if (!valid_user_range(frame->rdi + i, 1))
+                    break;
+
+                text[i] = source[i];
+                if (!text[i])
+                {
+                    terminated = true;
+                    break;
+                }
+            }
+
+            if (!terminated)
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+
+            console_draw_text(
+                text,
+                static_cast<uint32_t>(frame->rsi),
+                static_cast<uint32_t>(frame->rdx),
+                static_cast<uint32_t>(frame->rcx)
+            );
+            frame->rax = 0;
+            return;
+        }
+
+        // 11: Poll PS/2 mouse. Bit 0 indicates an event;
+        // buttons occupy bits 8..15, signed dx bits 16..31,
+        // signed dy bits 32..47.
+        case 11:
+        {
+            int32_t dx = 0;
+            int32_t dy = 0;
+            uint8_t buttons = 0;
+
+            if (!mouse_poll(&dx, &dy, &buttons))
+            {
+                frame->rax = 0;
+                return;
+            }
+
+            frame->rax = 1ULL |
+                (static_cast<uint64_t>(buttons) << 8) |
+                (static_cast<uint64_t>(static_cast<uint16_t>(dx)) << 16) |
+                (static_cast<uint64_t>(static_cast<uint16_t>(dy)) << 32);
+            return;
+        }
+
+        // 12: Poll keyboard without blocking.
+        case 12:
+        {
+            const uint8_t key = static_cast<uint8_t>(keyboard_pollchar());
+            if (key == 3)
+            {
+                ring3_exit_code = EXIT_CODE_ABORTED;
+                frame->rax = SYSCALL_EXIT_MAGIC;
+                return;
+            }
+            frame->rax = key;
+            return;
+        }
+
+        // 13/14: Framebuffer dimensions.
+        case 13:
+            frame->rax = console_get_width();
+            return;
+
+        case 14:
+            frame->rax = console_get_height();
+            return;
+
+        // 15: List an A2FS directory into a user buffer.
+        case 15:
+        {
+            char path[MAX_PATH_LENGTH + 1];
+
+            if (!copy_user_path(frame->rdi, path) ||
+                !frame->rdx ||
+                !valid_user_range(frame->rsi, frame->rdx))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+
+            uint64_t bytes_written = 0;
+            const auto status = ATL2S::A2FS::list(
+                path,
+                reinterpret_cast<char*>(frame->rsi),
+                frame->rdx,
+                &bytes_written
+            );
+
+            if (status != ATL2S::A2FS::Status::OK)
+            {
+                frame->rax = static_cast<uint64_t>(
+                    -static_cast<int64_t>(status)
+                );
+                return;
+            }
+
+            frame->rax = bytes_written;
             return;
         }
 
