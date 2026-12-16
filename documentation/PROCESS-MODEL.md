@@ -27,17 +27,17 @@ Kernel code/data and the current low 4 GiB identity map remain supervisor-only i
 
 ## Launch and management
 
-The kernel shell launches A2EX applications as independent processes. The A-Shell terminal can use the same command path, so it no longer rejects launching another A2EX application.
+The kernel shell launches A2EX applications as independent processes. A-Shell uses the same native command path, so it can launch CLI or graphical A2EX applications.
 
 Shell commands:
 
-- ./PROGRAM.a2ex launches a file by path.
-- APPNAME resolves /src/APPNAME/APPNAME.a2ex.
-- ps lists active process IDs and states.
-- kill PID requests termination of another process.
+- `./PROGRAM.a2ex` launches a file by path.
+- `APPNAME` resolves `/src/APPNAME/APPNAME.a2ex`.
+- `ps` lists active process IDs and states.
+- `kill PID` requests termination of another process.
 - A process can exit itself through syscall 0.
 
-## Process syscalls
+## Process and terminal syscalls
 
 | Number | Purpose | Arguments |
 |---:|---|---|
@@ -45,6 +45,12 @@ Shell commands:
 | 20 | Copy process information to user memory | RDI=ProcessInfo[], RSI=capacity |
 | 21 | Terminate a process | RDI=PID |
 | 22 | Update the kernel mouse-pointer overlay | RDI=x, RSI=y, RDX=scale, RCX=visible |
+| 23 | Register the current process as a GUI terminal | none |
+| 24 | Read queued CLI output for the current terminal | RDI=buffer, RSI=capacity |
+| 25 | Queue input for CLI children of the current terminal | RDI=bytes, RSI=length |
+| 26 | Query active terminal children, or active terminals from the desktop shell | none |
+
+A terminal registers with syscall 23. A2EX children launched through the native shell parser inherit its terminal owner. Their syscall 1 output is queued for syscall 24, and syscall 2 reads characters queued through syscall 25. For terminal-attached processes syscall 2 is non-blocking and returns zero when no character is available. Syscall 6 sends a clear-screen control to the GUI terminal. Processes without a GUI terminal retain the legacy kernel-console behavior.
 
 ProcessInfo is a 40-byte record: 64-bit PID, 32-bit state (1 runnable, 2 running), 24-byte name, and a 32-bit reserved field.
 
@@ -52,8 +58,8 @@ ProcessInfo is a 40-byte record: 64-bit PID, 32-bit state (1 runnable, 2 running
 
 The A2FS implementation still has global buffers and mount state. On this single-core kernel, A2FS operations are serialized: syscall gates disable interrupts, and the kernel shell disables interrupts while executing a command. This prevents timer preemption inside filesystem transactions.
 
-Graphical syscalls still draw into the shared framebuffer/backbuffer. There is not yet a per-process surface compositor or independent desktop window surface for each process. Processes execute concurrently, but graphical apps currently share the display.
+Graphical syscalls still draw into the shared framebuffer/backbuffer. There is not yet a per-process surface compositor or independent desktop window surface for each process. Processes execute concurrently, but graphical apps currently share the display. The GUI Terminal is therefore a foreground full-screen app, not an independently composited window.
 
 The batched drawing syscall (18) reduces per-primitive Ring 3 transitions. The cursor-overlay syscall (22) updates the pointer independently; cursor movement restores the old pointer rectangle from the backbuffer and redraws only the pointer instead of repainting the entire desktop.
 
-The kernel and A-Shell CI workflows compile make kernel and the HYPER A-Shell ELF respectively. Runtime boot/scheduler testing is still required on the target machine or in a configured emulator.
+The kernel and A-Shell CI workflows compile the kernel, A-Shell, and packaged Terminal. Runtime boot/scheduler and interactive CLI testing are still required on the target machine or in a configured emulator.
