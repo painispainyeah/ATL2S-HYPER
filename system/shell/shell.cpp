@@ -1491,10 +1491,10 @@ void shell_run(
                 halt,
                 reboot
             );
-            __asm__ __volatile__("sti" ::: "memory");
 
             length = 0;
             shell_prompt(edition);
+            __asm__ __volatile__("sti" ::: "memory");
         }
         else if (c == '\b')
         {
