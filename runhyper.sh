@@ -74,6 +74,9 @@ QEMU_ARGS=(
     -device "ide-hd,drive=esp,bus=ide.1"
     -serial stdio
     -no-reboot
+    -no-reboot -no-shutdown
+    -d int,cpu_reset,guest_errors 
+    -D qemu-crash.log
 )
 
 if [ -f "$A2FS" ]; then
