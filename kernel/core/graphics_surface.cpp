@@ -534,6 +534,42 @@ namespace ATL2S::Graphics
         }
     }
 
+    // Copy a surface row in page-sized spans instead of resolving the
+    // backing page for every individual pixel. Surfaces are physically
+    // non-contiguous, but each page contains 1024 consecutive 32-bit pixels.
+    static void compose_surface_row(const Surface& surface, uint32_t row,
+                                    uint32_t width)
+    {
+        uint64_t pixel_index = static_cast<uint64_t>(row) * surface.width;
+        uint32_t output = 0;
+        while (output < width)
+        {
+            const uint64_t page_index = pixel_index / (PAGE_SIZE / sizeof(uint32_t));
+            const uint32_t page_offset = static_cast<uint32_t>(
+                pixel_index % (PAGE_SIZE / sizeof(uint32_t)));
+            const uint32_t available = (PAGE_SIZE / sizeof(uint32_t)) - page_offset;
+            const uint32_t count = (width - output < available)
+                ? width - output : available;
+
+            if (page_index < surface.page_count && surface.pages[page_index])
+            {
+                const uint32_t* source =
+                    reinterpret_cast<const uint32_t*>(surface.pages[page_index]) +
+                    page_offset;
+                for (uint32_t i = 0; i < count; ++i)
+                    composite_row[output + i] = source[i];
+            }
+            else
+            {
+                for (uint32_t i = 0; i < count; ++i)
+                    composite_row[output + i] = 0;
+            }
+
+            pixel_index += count;
+            output += count;
+        }
+    }
+
     void present(uint64_t current_pid)
     {
         Surface* current = ensure_layer(current_pid, 0);
@@ -552,8 +588,15 @@ namespace ATL2S::Graphics
             return;
         }
 
-        // Rebuild the full scene to erase pixels left by moved/hidden windows.
-        console_clear();
+        // The desktop surface is an opaque, full-screen background. It is
+        // composited first (z=0), so clearing the physical framebuffer here
+        // is redundant and used to add two full-screen memory passes.
+        // Keep the fallback for boot/debug paths where no desktop exists.
+        Surface* desktop_background = desktop_pid ? find(desktop_pid, 0) : nullptr;
+        if (!desktop_background || !desktop_background->visible ||
+            desktop_background->width < console_get_width() ||
+            desktop_background->height < console_get_height())
+            console_clear();
 
         Surface* ordered[MAX_SURFACES]{};
         unsigned count = 0;
@@ -591,12 +634,7 @@ namespace ATL2S::Graphics
 
             for (uint32_t row = 0; row < draw_height; ++row)
             {
-                for (uint32_t col = 0; col < draw_width; ++col)
-                {
-                    uint32_t* p = pixel_pointer(
-                        surface, static_cast<uint64_t>(row) * surface.width + col);
-                    composite_row[col] = p ? *p : 0;
-                }
+                compose_surface_row(surface, row, draw_width);
                 console_blit_row(surface.x, surface.y + row,
                                  draw_width, composite_row);
             }
@@ -616,12 +654,7 @@ namespace ATL2S::Graphics
                     ? overlay->height : console_get_height();
             for (uint32_t row = 0; row < draw_height; ++row)
             {
-                for (uint32_t col = 0; col < draw_width; ++col)
-                {
-                    uint32_t* p = pixel_pointer(
-                        *overlay, static_cast<uint64_t>(row) * overlay->width + col);
-                    composite_row[col] = p ? *p : 0;
-                }
+                compose_surface_row(*overlay, row, draw_width);
                 console_blit_row(0, row, draw_width, composite_row);
             }
         }
