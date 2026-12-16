@@ -291,7 +291,17 @@ void arch_syscall_handler(SyscallFrame* frame)
         // ------------------------------------------------
         case 6:
         {
-            console_clear();
+            // Form-feed is a terminal control byte understood by the GUI
+            // Terminal. Keep the kernel console clear for non-terminal apps.
+            if (ATL2S::Process::current_terminal_owner())
+            {
+                const char clear_control = '\\f';
+                ATL2S::Process::write_terminal_output(&clear_control, 1);
+            }
+            else
+            {
+                console_clear();
+            }
             frame->rax = 0;
             return;
         }
