@@ -7,6 +7,7 @@
 #include "atl2s/keyboard.hpp"
 #include "atl2s/address_space.hpp"
 #include "atl2s/process.hpp"
+#include "atl2s/graphics_surface.hpp"
 #include "../../../drivers/mouse.hpp"
 
 static constexpr uint64_t USER_BASE = 0x40000000ULL;
@@ -330,13 +331,20 @@ void arch_syscall_handler(SyscallFrame* frame)
         // ------------------------------------------------
         case 9:
         {
-            console_fill_rect(
-                static_cast<uint32_t>(frame->rdi),
-                static_cast<uint32_t>(frame->rsi),
-                static_cast<uint32_t>(frame->rdx),
-                static_cast<uint32_t>(frame->rcx),
-                static_cast<uint32_t>(frame->r8)
-            );
+            const uint64_t pid = ATL2S::Process::current_pid();
+            if (!pid)
+                console_fill_rect(static_cast<uint32_t>(frame->rdi),
+                    static_cast<uint32_t>(frame->rsi),
+                    static_cast<uint32_t>(frame->rdx),
+                    static_cast<uint32_t>(frame->rcx),
+                    static_cast<uint32_t>(frame->r8));
+            else
+                ATL2S::Graphics::fill_rect(pid,
+                    static_cast<uint32_t>(frame->rdi),
+                    static_cast<uint32_t>(frame->rsi),
+                    static_cast<uint32_t>(frame->rdx),
+                    static_cast<uint32_t>(frame->rcx),
+                    static_cast<uint32_t>(frame->r8));
             frame->rax = 0;
             return;
         }
@@ -376,12 +384,16 @@ void arch_syscall_handler(SyscallFrame* frame)
                 return;
             }
 
-            console_draw_text(
-                text,
-                static_cast<uint32_t>(frame->rsi),
-                static_cast<uint32_t>(frame->rdx),
-                static_cast<uint32_t>(frame->r8)
-            );
+            const uint64_t pid = ATL2S::Process::current_pid();
+            if (!pid)
+                console_draw_text(text, static_cast<uint32_t>(frame->rsi),
+                    static_cast<uint32_t>(frame->rdx),
+                    static_cast<uint32_t>(frame->r8));
+            else
+                ATL2S::Graphics::draw_text(pid, text,
+                    static_cast<uint32_t>(frame->rsi),
+                    static_cast<uint32_t>(frame->rdx),
+                    static_cast<uint32_t>(frame->r8));
             frame->rax = 0;
             return;
         }
@@ -391,30 +403,55 @@ void arch_syscall_handler(SyscallFrame* frame)
         // signed dy bits 32..47.
         case 11:
         {
+            const uint64_t pid = ATL2S::Process::current_pid();
+            if (pid && !desktop_input_pid)
+            {
+                desktop_input_pid = pid;
+                focused_input_pid = pid;
+            }
+
+            if (pid && pid != desktop_input_pid)
+            {
+                frame->rax = take_mouse(pid);
+                return;
+            }
+
             int32_t dx = 0;
             int32_t dy = 0;
             uint8_t buttons = 0;
-
             if (!mouse_poll(&dx, &dy, &buttons))
             {
                 frame->rax = 0;
                 return;
             }
 
-            frame->rax = 1ULL |
+            const uint64_t event = 1ULL |
                 (static_cast<uint64_t>(buttons) << 8) |
                 (static_cast<uint64_t>(static_cast<uint16_t>(dx)) << 16) |
                 (static_cast<uint64_t>(static_cast<uint16_t>(dy)) << 32);
+
+            if (focused_input_pid && focused_input_pid != pid)
+                route_mouse(focused_input_pid, event);
+
+            frame->rax = event;
             return;
         }
 
         // 12: Poll keyboard without blocking.
         case 12:
         {
-            const uint8_t key = static_cast<uint8_t>(keyboard_pollchar());
-            if (key == 3 &&
-                ATL2S::Process::current_terminal_owner() !=
-                    ATL2S::Process::current_pid())
+            const uint64_t pid = ATL2S::Process::current_pid();
+            uint8_t key = 0;
+            if (pid && pid != desktop_input_pid)
+                key = take_key(pid);
+            else
+            {
+                key = static_cast<uint8_t>(keyboard_pollchar());
+                if (key && focused_input_pid && focused_input_pid != pid)
+                    route_key(focused_input_pid, key);
+            }
+
+            if (key == 3)
             {
                 ring3_exit_code = EXIT_CODE_ABORTED;
                 frame->rax = SYSCALL_EXIT_MAGIC;
@@ -426,11 +463,15 @@ void arch_syscall_handler(SyscallFrame* frame)
 
         // 13/14: Framebuffer dimensions.
         case 13:
-            frame->rax = console_get_width();
+            frame->rax = ATL2S::Process::current_pid()
+                ? ATL2S::Graphics::width(ATL2S::Process::current_pid())
+                : console_get_width();
             return;
 
         case 14:
-            frame->rax = console_get_height();
+            frame->rax = ATL2S::Process::current_pid()
+                ? ATL2S::Graphics::height(ATL2S::Process::current_pid())
+                : console_get_height();
             return;
 
         // 15: List an A2FS directory into a user buffer.
@@ -469,7 +510,9 @@ void arch_syscall_handler(SyscallFrame* frame)
         // 16: Present the completed graphical backbuffer.
         case 16:
         {
-            console_present();
+            const uint64_t pid = ATL2S::Process::current_pid();
+            if (pid) ATL2S::Graphics::present(pid);
+            else console_present();
             frame->rax = 0;
             return;
         }
@@ -536,11 +579,13 @@ void arch_syscall_handler(SyscallFrame* frame)
 
                 if (command.type == 1)
                 {
-                    console_fill_rect(
-                        command.x, command.y,
-                        command.width, command.height,
-                        command.color
-                    );
+                    if (ATL2S::Process::current_pid())
+                        ATL2S::Graphics::fill_rect(ATL2S::Process::current_pid(),
+                            command.x, command.y, command.width, command.height,
+                            command.color);
+                    else
+                        console_fill_rect(command.x, command.y,
+                            command.width, command.height, command.color);
                 }
                 else if (command.type == 2)
                 {
@@ -562,9 +607,11 @@ void arch_syscall_handler(SyscallFrame* frame)
                         return;
                     }
 
-                    console_draw_text(
-                        label, command.x, command.y, command.color
-                    );
+                    if (ATL2S::Process::current_pid())
+                        ATL2S::Graphics::draw_text(ATL2S::Process::current_pid(),
+                            label, command.x, command.y, command.color);
+                    else
+                        console_draw_text(label, command.x, command.y, command.color);
                 }
                 else
                 {
@@ -706,6 +753,155 @@ void arch_syscall_handler(SyscallFrame* frame)
         case 26:
         {
             frame->rax = ATL2S::Process::terminal_child_count();
+            return;
+        }
+
+                // 31: Explicitly register this process as the desktop compositor.
+        case 31:
+        {
+            const uint64_t pid = ATL2S::Process::current_pid();
+            frame->rax = ATL2S::Graphics::register_desktop(pid) ? 0 : static_cast<uint64_t>(-1);
+            return;
+        }
+
+        case 32:
+        {
+            if (!valid_user_range(frame->rsi, sizeof(ATL2S::Graphics::WindowConfig)))
+            {
+                frame->rax = static_cast<uint64_t>(-14);
+                return;
+            }
+            const auto* user = reinterpret_cast<const ATL2S::Graphics::WindowConfig*>(frame->rsi);
+            ATL2S::Graphics::WindowConfig config{};
+            config.x = user->x; config.y = user->y;
+            config.width = user->width; config.height = user->height;
+            config.frame_x = user->frame_x; config.frame_y = user->frame_y;
+            config.frame_width = user->frame_width;
+            config.frame_height = user->frame_height;
+            config.z = user->z; config.visible = user->visible;
+            bool terminated = false;
+            for (unsigned i = 0; i < sizeof(config.title); ++i)
+            {
+                if (!valid_user_range(frame->rsi + offsetof(ATL2S::Graphics::WindowConfig, title) + i, 1))
+                    break;
+                config.title[i] = user->title[i];
+                if (!config.title[i]) { terminated = true; break; }
+            }
+            if (!terminated)
+            {
+                frame->rax = static_cast<uint64_t>(-22);
+                return;
+            }
+            frame->rax = ATL2S::Graphics::configure_window(
+                ATL2S::Process::current_pid(), frame->rdi, config) ? 0
+                : static_cast<uint64_t>(-1);
+            return;
+        }
+
+        case 35:
+        {
+            const uint64_t caller = ATL2S::Process::current_pid();
+            const uint64_t target = frame->rdi;
+            if (!caller || caller != desktop_input_pid || !target)
+            {
+                frame->rax = static_cast<uint64_t>(-1);
+                return;
+            }
+
+            ATL2S::Process::ProcessInfo items[16]{};
+            const uint64_t count = ATL2S::Process::snapshot(items, 16);
+            bool found = target == desktop_input_pid;
+            for (uint64_t i = 0; i < count; ++i)
+                if (items[i].pid == target) found = true;
+
+            if (!found)
+            {
+                frame->rax = static_cast<uint64_t>(-3);
+                return;
+            }
+
+            focused_input_pid = target;
+            frame->rax = 0;
+            return;
+        }
+
+        case 33:
+            frame->rax = ATL2S::Graphics::set_layer(
+                ATL2S::Process::current_pid(),
+                static_cast<uint32_t>(frame->rdi)) ? 0
+                : static_cast<uint64_t>(-22);
+            return;
+
+        // 30: Clear a graphics layer to transparent pixels.
+        case 30:
+            ATL2S::Graphics::clear_layer(
+                ATL2S::Process::current_pid(),
+                static_cast<uint32_t>(frame->rdi));
+            frame->rax = 0;
+            return;
+
+        // 27: Set the keyboard/mouse input focus. Only the desktop process
+        // may change focus; hardware events are copied to the focused app.
+        case 27:
+        {
+            const uint64_t caller = ATL2S::Process::current_pid();
+            const uint64_t target = frame->rdi;
+            if (!caller || caller != desktop_input_pid || !target)
+            {
+                frame->rax = static_cast<uint64_t>(-1);
+                return;
+            }
+
+            ATL2S::Process::ProcessInfo items[16]{};
+            const uint64_t count = ATL2S::Process::snapshot(items, 16);
+            bool found = target == desktop_input_pid;
+            for (uint64_t i = 0; i < count; ++i)
+                if (items[i].pid == target) found = true;
+
+            if (!found)
+            {
+                frame->rax = static_cast<uint64_t>(-3);
+                return;
+            }
+
+            focused_input_pid = target;
+            frame->rax = 0;
+            return;
+        }
+
+        case 34:
+            ATL2S::Graphics::clear_layer(
+                ATL2S::Process::current_pid(),
+                static_cast<uint32_t>(frame->rdi));
+            frame->rax = 0;
+            return;
+
+        // 27: Set the keyboard/mouse input focus. Only the desktop process
+        // may change focus; hardware events are copied to the focused app.
+        case 27:
+        {
+            const uint64_t caller = ATL2S::Process::current_pid();
+            const uint64_t target = frame->rdi;
+            if (!caller || caller != desktop_input_pid || !target)
+            {
+                frame->rax = static_cast<uint64_t>(-1);
+                return;
+            }
+
+            ATL2S::Process::ProcessInfo items[16]{};
+            const uint64_t count = ATL2S::Process::snapshot(items, 16);
+            bool found = target == desktop_input_pid;
+            for (uint64_t i = 0; i < count; ++i)
+                if (items[i].pid == target) found = true;
+
+            if (!found)
+            {
+                frame->rax = static_cast<uint64_t>(-3);
+                return;
+            }
+
+            focused_input_pid = target;
+            frame->rax = 0;
             return;
         }
 
