@@ -23,5 +23,6 @@ extern "C"
 {
     extern uint64_t process_next_cr3;
     uint64_t* process_timer_interrupt(uint64_t* frame);
+    uint64_t* process_exception_interrupt(uint64_t* frame);
     uint64_t* process_exit_from_syscall();
 }
