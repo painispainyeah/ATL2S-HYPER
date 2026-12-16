@@ -6,6 +6,7 @@
 
 #include "console.hpp"
 #include "../include/atl2s/physical_memory.hpp"
+#include "../include/atl2s/process.hpp"
 #include "../../drivers/mouse.hpp"
 
 #include "../../system/shell/shell.hpp"
@@ -73,6 +74,16 @@ void kernel_main(A2BootInfo* boot)
     {
         console_write("[RING3] Userspace initialization failed.\n");
         console_write("[RING3] Program execution will be unavailable.\n\n");
+    }
+
+    if (ATL2S::Process::initialize_scheduler())
+    {
+        console_write("[SCHED] PIT round-robin scheduler initialized.\\n");
+        ATL2S::Process::start_scheduler();
+    }
+    else
+    {
+        console_write("[SCHED] Scheduler initialization failed.\\n");
     }
 
     console_write("\n[ARCH] Starting HYPER shell.\n\n");
