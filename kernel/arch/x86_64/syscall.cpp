@@ -402,7 +402,9 @@ void arch_syscall_handler(SyscallFrame* frame)
         case 12:
         {
             const uint8_t key = static_cast<uint8_t>(keyboard_pollchar());
-            if (key == 3)
+            if (key == 3 &&
+                ATL2S::Process::current_terminal_owner() !=
+                    ATL2S::Process::current_pid())
             {
                 ring3_exit_code = EXIT_CODE_ABORTED;
                 frame->rax = SYSCALL_EXIT_MAGIC;
